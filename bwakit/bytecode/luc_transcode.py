@@ -638,26 +638,159 @@ def _normalize_numeric_for(code, stats):
                 break
 
 
+# Stock opcodes whose A field is a destination register (CALL only when it keeps a result).
+_STOCK_WRITES_A = {0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 27,
+                   28, 36, 37}
+
+
+def _stock_writes(w):
+    """Registers a stock instruction writes."""
+    o = w & 0x3F
+    if o not in _STOCK_WRITES_A:
+        return ()
+    A, B, C = (w >> 6) & 0xFF, (w >> 23) & 0x1FF, (w >> 14) & 0x1FF
+    if o == 28 and C == 1:
+        return ()
+    if o == 3:  # LOADNIL R(A)..R(B)
+        return range(A, B + 1)
+    if o == 11:  # SELF writes R(A) and R(A+1)
+        return (A, A + 1)
+    return (A,)
+
+
+def _lower_counter_writing_for(code, p, stats):
+    """Rewrite the numeric-for loops whose body assigns their counter or limit into plain
+    bottom-test `while` loops. Returns (code, lineinfo, locvars).
+
+    PopCap's numeric `for` is Lua 5.0's: the loop variable IS the counter R(A), and the limit
+    R(A+1) is an ordinary, assignable local (`_forlimit`). 61 loops rely on that -- chiefly
+    `table.removeidx(t, i); i = i - 1; _forlimit = _forlimit - 1` -- and no `for` can say what
+    they do: ForBlock50 treats R(A+1) as loop control and drops every write to it (all 60
+    `_forlimit` assignments vanished), and to a 5.1 reader an in-body `i = i - 1` is inert.
+    As a `while` they read exactly as PopCap runs them:
+
+        local i, _forlimit, _forstep = a, b, c
+        while i <= _forlimit do  <body>  i = i + _forstep  end
+
+    The FORLOOP becomes `ADD A,A,A+2` (the increment, which the body's end-of-block jumps now
+    reach), `LE 1,A,A+1` (operands swapped for a negative step) and `JMP <body>`; the entry
+    JMP goes to the LE, skipping the first increment, and the loop's three locals are declared
+    from the entry JMP so unluac puts them outside the loop. The counter is left one step past
+    the end on exit where FORLOOP would not advance it, which nothing can observe: the locals
+    go out of scope with the loop. Loops whose step is not a numeric constant are left to
+    ForBlock50. Runs after _normalize_numeric_for, so R(A) already holds the true start.
+    """
+    FORLOOP, JMP, ADD, LE, LOADK, CLOSURE = (
+        STOCK["FORLOOP"], STOCK["JMP"], STOCK["ADD"], STOCK["LE"], STOCK["LOADK"],
+        STOCK["CLOSURE"],
+    )
+    li = list(p.lineinfo) if p.lineinfo else [0] * len(code)
+    lv = list(p.locvars)
+    n = len(code)
+
+    def sbx(w):
+        return ((w >> 14) & 0x3FFFF) - 131071
+
+    def with_sbx(w, s):
+        return (w & 0x3FFF) | (((s + 131071) & 0x3FFFF) << 14)
+
+    # CLOSURE is followed by one pseudo-instruction per upvalue; their A field is not a
+    # register, so they must not read as writes.
+    pseudo = set()
+    for k, w in enumerate(code):
+        if w & 0x3F == CLOSURE:
+            bx = (w >> 14) & 0x3FFFF
+            nups = p.protos[bx].nups if bx < len(p.protos) else 0
+            pseudo.update(range(k + 1, min(n, k + 1 + nups)))
+
+    lowered = {}  # FORLOOP index -> (A, body start, entry JMP index, step)
+    for F in range(n):
+        if code[F] & 0x3F != FORLOOP:
+            continue
+        A = (code[F] >> 6) & 0xFF
+        B = F + 1 + sbx(code[F])
+        E = B - 1
+        if not (0 <= E < F) or code[E] & 0x3F != JMP or E + 1 + sbx(code[E]) != F:
+            continue
+        if not any(r in (A, A + 1) for k in range(B, F) if k not in pseudo
+                   for r in _stock_writes(code[k])):
+            continue
+        step = None
+        for k in range(E - 1, -1, -1):  # the last write of R(A+2) before the loop
+            if k not in pseudo and (A + 2) in _stock_writes(code[k]):
+                if code[k] & 0x3F == LOADK:
+                    t, v = p.consts[(code[k] >> 14) & 0x3FFFF]
+                    if t in ("num", "int") and v != 0:
+                        step = v
+                break
+        if step is None:
+            stats["fornum_counter_write_kept"] = stats.get("fornum_counter_write_kept", 0) + 1
+            continue
+        lowered[F] = (A, B, E, step)
+    if not lowered:
+        return code, li, lv
+
+    shift, s = [], 0  # shift[k] = instructions inserted before old index k
+    for k in range(n + 1):
+        shift.append(s)
+        if k in lowered:
+            s += 2
+
+    def new(k):
+        return k + shift[k]
+
+    entries = {E: F for F, (A, B, E, st) in lowered.items()}
+    out, out_li = [], []
+    for k, w in enumerate(code):
+        if k in lowered:
+            A, B, E, step = lowered[k]
+            b, c = (A, A + 1) if step > 0 else (A + 1, A)
+            base = new(k)
+            out += [
+                ADD | (A << 6) | ((A + 2) << 14) | (A << 23),
+                LE | (1 << 6) | (c << 14) | (b << 23),
+                JMP | (((new(B) - (base + 3)) + 131071) & 0x3FFFF) << 14,
+            ]
+            out_li += [li[k]] * 3
+            stats["fornum_lowered_to_while"] = stats.get("fornum_lowered_to_while", 0) + 1
+            continue
+        if w & 0x3F in (JMP, FORLOOP):
+            t = k + 1 + sbx(w)
+            tgt = new(t) + (1 if t in lowered and entries.get(k) == t else 0)
+            w = with_sbx(w, tgt - (new(k) + 1))
+        out.append(w)
+        out_li.append(li[k])
+
+    loop_locals = {}  # (startpc, endpc) of a lowered loop's own three locals -> new range
+    for F, (A, B, E, step) in lowered.items():
+        loop_locals[(B, F + 1)] = (new(E), new(F) + 3)
+    out_lv = [
+        (nm,) + loop_locals.get((st, en), (new(min(st, n)), new(min(en, n))))
+        for nm, st, en in lv
+    ]
+    return out, out_li, out_lv
+
+
 def _wr_proto(p, stats):
-    out = _wr_str(p.source)
-    out += struct.pack("<ii", p.linedefined, p.lastlined)
-    out += bytes((p.nups, p.nparams, p.vararg, p.maxstack))
     # stock order: code, consts, protos, debug(lineinfo, locvars, upvals)
     code = [
         reencode(ins, stats, p.code, i, p.consts, p.maxstack)
         for i, ins in enumerate(p.code)
     ]
     _normalize_numeric_for(code, stats)
+    code, li, locvars = _lower_counter_writing_for(code, p, stats)
+    out = _wr_str(p.source)
+    out += struct.pack("<ii", p.linedefined, p.lastlined)
+    out += bytes((p.nups, p.nparams, p.vararg, p.maxstack))
     out += struct.pack("<I", len(code)) + b"".join(struct.pack("<I", c) for c in code)
     out += _wr_constants(p.consts)
     out += struct.pack("<I", len(p.protos))
     for c in p.protos:
         out += _wr_proto(c, stats)
     # debug
-    li = p.lineinfo if p.lineinfo else [0] * len(code)
     out += struct.pack("<I", len(li)) + b"".join(struct.pack("<i", x) for x in li)
-    out += struct.pack("<I", len(p.locvars))
-    for nm, s, e in p.locvars:
+    out += struct.pack("<I", len(locvars))
+    for nm, s, e in locvars:
         out += _wr_str(nm) + struct.pack("<ii", s, e)
     out += struct.pack("<I", len(p.upvals))
     for nm in p.upvals:
