@@ -3,16 +3,14 @@
 Instruction encoding (recovered from the engine's luaV_execute):
   opcode = ins & 0x3F                       (low 6 bits; 49 opcodes, 0..48)
   A      = (ins >> 24) & 0xFF               (iABC A field)
-  B      = (ins >> 6)  & 0x1FF              (iABC B, RK-encoded)
-  C      = (ins >> 15) & 0x1FF              (iABC C, RK-encoded)
+  B      = (ins >> 15) & 0x1FF              (stock B's role, RK-encoded)
+  C      = (ins >> 6)  & 0x1FF              (stock C's role, RK-encoded)
   Bx     = (ins >> 6)  & 0x3FFFF            (iABx)
   sBx    = Bx - 131071
   RK(x): x >= 250 -> constant K[x-250];  else register R[x]   (threshold 250)
 
-Opcodes 0..37 match stock Lua 5.1 ordering (verified for MOVE/LOADK/GETGLOBAL/
-SETGLOBAL/NEWTABLE/SETTABLE); 38..48 are PopCap additions/variants. The store
-family used by data tables is op 9 (SETTABLE) in stock and also appears as
-op 38 here for the global-table-constructor variant.
+Opcodes 0..30 follow stock Lua 5.1's order; 31..48 are PopCap's own
+(OPNAMES below). The global-table-constructor store is op 38-40.
 
 Proto layout (PopCap-reordered):
   header(23) + source string
@@ -45,34 +43,37 @@ RK_THRESHOLD = 250
 # opcode map deduplicated: single source of truth is luc_transcode.POPCAP_OPS
 from bwakit.bytecode.luc_transcode import POPCAP_OPS
 
-# iABx form (A + 18-bit Bx). Confirmed for the ops below from their handlers
-# (shr 6 / and 0x3ffff with no C-field RK decode).
-IABX_OPS = {
-    1,
-    5,
-    7,
-    22,
-    30,
-    41,
-    42,
-    46,
-    48,
-}  # corrected: SETLIST/TFORLOOP/VARARG are iABC, not iABx
+# POPCAP_OPS is the community map the transcoder keys on. What each op does, per the
+# transcoder's special cases and the corpus: 31 is the generic-for step and 32 its entry
+# jump (all 814 op 32s target an op 31), 33/34 are SETLIST (fixed count / to the top),
+# 36/43 are SELF, 37 SETGLOBAL, 17 MOD, 46 FLOOR. 16 and 47 never occur.
+OPNAMES = {
+    **POPCAP_OPS,
+    16: "OP16",
+    17: "MOD",
+    31: "TFORLOOP",
+    32: "TFORPREP",
+    33: "SETLIST",
+    34: "SETLIST_TOP",
+    36: "SELF~",
+    37: "SETGLOBAL~",
+    43: "SELF~",
+    46: "FLOOR",
+    47: "OP47",
+}
 
 
 def opname(op):
-    return POPCAP_OPS.get(op, f"OP{op}")
+    return OPNAMES.get(op, f"OP{op}")
 
 
 def decode_insn(ins):
-    # OPERAND-ROLE NOTE (calibrated vs GEM_BONUS_PCT where amethyst=0.15): for the
-    # ABC table opcodes the correct semantics are SETTABLE R(A)[RK(c)]:=RK(b) and
-    # GETTABLE R(A):=R(c)[RK(b)] (and SELF uses c as the object). Renderers that
-    # assume standard "R(A)[b]:=c" will show tables REVERSED; use key=c,val=b.
+    # b and c take stock 5.1's roles: PopCap stores B at >>15 and C at >>6. So
+    # SETTABLE R(A)[RK(b)]:=RK(c), GETTABLE R(A):=R(b)[RK(c)], CALL b-1 args, c-1 results.
     op = ins & 0x3F
     a = (ins >> 24) & 0xFF
-    b = (ins >> 6) & 0x1FF
-    c = (ins >> 15) & 0x1FF
+    b = (ins >> 15) & 0x1FF
+    c = (ins >> 6) & 0x1FF
     bx = (ins >> 6) & 0x3FFFF
     sbx = bx - 131071
     return op, a, b, c, bx, sbx
@@ -187,65 +188,58 @@ def disasm_proto(p, consts=None, indent=0):
     for i, ins in enumerate(p.code):
         op, a, b, c, bx, sbx = decode_insn(ins)
         nm = opname(op)
-        base = nm.rstrip("?")
+        base = nm.rstrip("~")
+        if base == "SETTABLE_G":  # a global store when the key field is 0 and C a string
+            is_global = b == 0 and c < min(250, len(consts)) and isinstance(consts[c], str)
+            base = "SETGLOBAL" if is_global else "SETTABLE"
         if base == "LOADK":
             s = (
                 f"R{a} := K[{bx}]={consts[bx]!r}"
                 if bx < len(consts)
                 else f"R{a} := K?{bx}"
             )
-        elif base in ("GETGLOBAL", "GETGLOBAL_v", "SETGLOBAL", "SETGLOBAL_v"):
+        elif base in ("GETGLOBAL", "SETGLOBAL"):
             g = consts[bx] if bx < len(consts) else f"K?{bx}"
-            if base.startswith("GET"):
-                s = f"R{a} := _G[{g!r}]"
-            else:
-                s = f"_G[{g!r}] := R{a}"
-        elif base in ("SETTABLE", "SETTABLE_G", "SETTABLE_Gv", "SETTABLE_Gw"):
+            s = f"R{a} := _G[{g!r}]" if base == "GETGLOBAL" else f"_G[{g!r}] := R{a}"
+        elif base == "SETTABLE":
             s = f"R{a}[{rk(b, consts)}] := {rk(c, consts)}"
-        elif base in ("GETTABLE", "GETTABLE_v", "GETTABLE_K"):
-            s = f"R{a} := R?[{rk(c, consts)}]  (tbl={rk(b, consts)})"
+        elif base == "GETTABLE":
+            s = f"R{a} := R{b}[{rk(c, consts)}]"
         elif base == "NEWTABLE":
             s = f"R{a} := {{}}"
         elif base == "SELF":
-            s = f"R{a + 1} := self; R{a} := R?[{rk(c, consts)}]  (method)"
-        elif base in ("CALL", "CALL_v", "CALL_w", "TAILCALL"):
+            s = f"R{a + 1} := R{b}; R{a} := R{b}[{rk(c, consts)}]"
+        elif base == "CALL":
             na = (b - 1) if b else "var"
             nr = (c - 1) if c else "var"
             s = f"call R{a}, args={na}, results={nr}"
         elif base == "RETURN":
             s = f"return R{a}..(+{(b - 1) if b else 'var'})"
-        elif base == "JMP":
+        elif base in ("JMP", "TFORPREP"):
             s = f"-> pc{sbx:+d}"
-        elif base in ("MOVE",):
+        elif base == "MOVE":
             s = f"R{a} := R{b}"
-        elif base in ("CLOSURE", "CLOSURE_v"):
+        elif base == "CLOSURE":
             s = f"R{a} := closure(proto[{bx}])"
-        elif base in ("ADD", "SUB", "MUL", "DIV", "MOD", "POW"):
-            symn = {
-                "ADD": "+",
-                "SUB": "-",
-                "MUL": "*",
-                "DIV": "/",
-                "MOD": "%",
-                "POW": "^",
-            }[base]
+        elif base in ("ADD", "SUB", "MUL", "DIV", "MOD"):
+            symn = {"ADD": "+", "SUB": "-", "MUL": "*", "DIV": "/", "MOD": "%"}[base]
             s = f"R{a} := {rk(b, consts)} {symn} {rk(c, consts)}"
-        elif base in ("UNM", "NOT", "LEN"):
-            s = f"R{a} := {base.lower()} {rk(b, consts)}"
+        elif base in ("UNM", "NOT", "LEN", "FLOOR"):
+            s = f"R{a} := {base.lower()} R{b}"
         elif base == "CONCAT":
             s = f"R{a} := concat(R{b}..R{c})"
         elif base in ("EQ", "LT", "LE"):
             s = f"if ({rk(b, consts)} {base} {rk(c, consts)}) != {a}: pc++"
         elif base == "TEST":
             s = f"if bool(R{a}) != {c}: pc++"
-        elif base in ("FORLOOP", "FORPREP"):
-            s = f"R{a} for-loop -> pc{sbx:+d}"
-        elif base == "TFORLOOP":
-            s = f"R{a} generic-for (iterator), {c} results"
-        elif base == "SETLIST":
-            s = f"R{a}[..] := R{a + 1}..  (count field={c})"
-        elif base in ("LOOPGUARD",):
-            s = "(dispatch/loop continuation)"
+        elif base == "FORLOOP":  # Lua 5.0's: R(A) is the counter and the loop variable
+            s = f"R{a} += R{a + 2}; loop while within R{a + 1} -> pc{sbx:+d}"
+        elif base == "TFORLOOP":  # PopCap's own layout: table in R(A), vars from R(A+2)
+            s = f"R{a + 2}, R{a + 3} := next entry of R{a}"
+        elif base == "SETLIST":  # c is the running element count - 1
+            s = f"R{a}[..] := R{a + 1}..  ({c + 1} elements so far)"
+        elif base == "SETLIST_TOP":
+            s = f"R{a}[..] := R{a + 1}..top"
         else:
             s = f"A={a} B={b} C={c} Bx={bx} sBx={sbx}"
         out.append(f"{pad}[{i:3}] {nm:12} {s}")
@@ -262,17 +256,13 @@ if __name__ == "__main__":
     print(disasm_proto(p))
 
 
-# Verified operand-role helpers (calibrated + cross-checked over 150+ .luc)
-# This PopCap variant's ABC layout: A=(ins>>24)&0xFF. The two 9-bit fields are
-# F6=(ins>>6)&0x1FF and F15=(ins>>15)&0x1FF. Their KEY/VALUE roles are opcode-dependent:
-#   SETTABLE R(A)[ RK(F15) ] := RK(F6)      key=F15, value=F6   (verified: 3670 vs 12; closures 896/0; value==closure-reg 820/0)
-#   GETTABLE R(A) := R(F15)[ RK(F6) ]       table=F15, key=F6   (verified: key-string in F6 5984/0)
-#   SELF     R(A+1):=R(F15); R(A):=R(F15)[ RK(F6) ]  method=F6  (verified: method-string in F6 4300/0)
-#   CALL     A B C with nargs+1 = F6, nresults+1 = F15 (standard; F6 dominated by 1/2)
-# For ADD/SUB/MUL/etc and LT/LE/EQ the two RK operands are F6 and F15; order only
-# matters for non-commutative compares (LT/LE) and division/sub - treat F6 as the
-# 'B' (left) and F15 as the 'C' (right) per standard, UNLESS a specific check shows
-# otherwise for this build.
+# Operand-role helpers.
+# A=(ins>>24)&0xFF. For EVERY iABC op, F15=(ins>>15)&0x1FF plays stock 5.1's B role and
+# F6=(ins>>6)&0x1FF its C role (decode_insn returns them as b, c) -- cross-checked
+# instruction by instruction against the transcoded stock .luac:
+#   SETTABLE R(A)[RK(F15)] := RK(F6)          GETTABLE R(A) := R(F15)[RK(F6)]
+#   SELF R(A+1) := R(F15); R(A) := R(F15)[RK(F6)]      CALL nargs+1 = F15, nresults+1 = F6
+#   arithmetic and compares: left = F15, right = F6
 def tbl_settable(ins):
     """Return (table_reg, key_rk, val_rk) for a SETTABLE instruction."""
     a = (ins >> 24) & 0xFF
