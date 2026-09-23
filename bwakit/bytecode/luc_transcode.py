@@ -406,7 +406,15 @@ def reencode(ins, stats, code=None, idx=None, consts=None, maxstack=None):
     # sequential batch index. unluac appends batches in order, so the stock/PopCap FPF
     # difference (50 vs 32) does not introduce gaps. (Emitting B=f6+1 made unluac read past
     # the live registers -> ArrayIndexOutOfBounds on every multi-batch wordlist.)
-    if op == 33:
+    #
+    # PopCap op 34 (ALSO mislabeled "TFORLOOP~") is the other half of SETLIST: the
+    # flush-to-top form, stock SETLIST with B=0 -- what luc_inverse_transcode already
+    # emits (0x22) for `{ f() }`. All 113 uses across both games sit immediately after a
+    # multret CALL and flush a table NEWTABLE'd on the same register: `{ f(...) }`,
+    # `{ a, b, f(...) }`. Sent through the generic map it came out as a stock TFORLOOP,
+    # and unluac dropped the call and printed the table EMPTY -- every gem tile's
+    # ApplyEffects read `return {}`.
+    if op in (33, 34):
         f6 = (ins >> 6) & 0x1FF
         prev_f6 = -1
         nbatch = 0
@@ -417,12 +425,15 @@ def reencode(ins, stats, code=None, idx=None, consts=None, maxstack=None):
                 a2 = (o2 >> 24) & 0xFF
                 if op2 == 10 and a2 == A:  # NEWTABLE on same reg = table start
                     break
-                if op2 == 33 and a2 == A:  # previous flush of this table
+                if op2 in (33, 34) and a2 == A:  # previous flush of this table
                     if prev_f6 < 0:
                         prev_f6 = (o2 >> 6) & 0x1FF
                     nbatch += 1
-        B = f6 - prev_f6  # per-batch element count
         C = nbatch + 1  # batch number (1-based)
+        if op == 34:  # flush up to the stack top
+            stats["op34_setlist_top"] = stats.get("op34_setlist_top", 0) + 1
+            return STOCK["SETLIST"] | (A & 0xFF) << 6 | (C & 0x1FF) << 14
+        B = f6 - prev_f6  # per-batch element count
         if not (1 <= B <= 0x1FF):  # safety clamp
             stats["op33_batch_odd"] = stats.get("op33_batch_odd", 0) + 1
             B = max(1, min(B, 0x1FF))
