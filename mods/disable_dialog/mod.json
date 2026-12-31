@@ -1,101 +1,159 @@
 {
   "id": "disable_dialog",
   "name": "Disable Cutscene Dialog",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "games": [
-    "ba1"
+    "ba1",
+    "ba2"
   ],
-  "description": "Skips the conversation-panel cutscenes that play between fights, before bosses, and after victories. Works at two layers: (1) forces Book:HasPanCompleteDialog and Book:HasVictoryCompleteDialog (base class) to return false, and (2) neutralizes the per-book story handlers Book{1,2,3}:OnVictoryComplete and OnPanComplete, which call convpanel.Activate() directly (gated by NeedsStageTutorial, NOT by the base gates) and are the actual source of the early-chapter dialogs. All targeted handlers are pure dialog (verified: no treasure/state writes), so returning early is safe. NOT removed: the once-per-chapter intro tutorials in InitialTilesDone (chapter 1 'Whoa where am I', chapter 5/6 intros -- left intact because chapter 6's branch is the only thing that unlocks gems), and the inter-book CutsceneLoop story scenes and in-battle word-bubble taunts. Because this skips the conversation that normally unlocks the level-up bar, it also sets AllowXPBar from the start so leveling keeps working (same effect as the enable_xp mod).",
+  "description": "BA1: Skips the conversation-panel cutscenes that play between fights, before bosses, and after victories. (1) Book:HasPanCompleteDialog and Book:HasVictoryCompleteDialog return false, so the game takes its own 'already seen' path; (2) the per-book story handlers Book{1,2,3}:OnVictoryComplete and OnPanComplete, which open panels directly, return early; (3) Book 2 and 3's chapter-intro dialogs are skipped, and those books report having none (HasInitialTileDialog), so the chapter's first enemy starts by itself instead of waiting for a dialog that never closes. Skipping these handlers also skips Book 1's three potion arrow hints (chapters 3, 4 and 5) and the animated end-of-chapter scenes. NOT removed: Book 1's once-per-chapter intro tutorials (chapter 6's is the only thing that unlocks gems), the inter-book story scenes and in-battle word-bubble taunts. Because this skips the conversation that normally unlocks the level-up bar, it also sets AllowXPBar from the start (same effect as enable_xp). BA2: skips the chapter-intro, before-boss and after-victory conversations and cutscenes in Books 4, 5 and 6. Kept: the Stuffy prologue, Book 4 chapter 2's treasure lesson and chapter 8's free Rainbow tile, the map-screen conversations between chapters (one of them teaches the Rainbow Gem) and the between-book films.",
   "author": "you",
   "apply_order": 26,
   "requires": [],
   "conflicts": [],
-  "transforms": [
-    {
-      "file": "scripts/books/Book.luc",
-      "op": "force_return_false",
-      "markers": [
-        "mPanCompleteTutorialListing",
-        "EnemyType",
-        "NeedsStageTutorial"
-      ]
-    },
-    {
-      "file": "scripts/books/Book.luc",
-      "op": "force_return_false",
-      "markers": [
-        "mVictoryCompleteTutorialListing",
-        "EnemyType",
-        "NeedsStageTutorial"
-      ]
-    },
-    {
-      "file": "scripts/books/Book.luc",
-      "op": "inject_global_call",
-      "markers": [
-        "CurrentStage",
-        "SetScrambleVisible"
-      ],
-      "global": "profile",
-      "method": "Set",
-      "args": [
-        {
-          "str": "AllowXPBar"
-        },
-        {
-          "bool": true
-        }
-      ],
-      "at_pc": 0
-    },
-    {
-      "file": "scripts/books/Book1.luc",
-      "op": "force_return_false",
-      "markers": [
-        "Wow! Good job! It's me, Cassandra!"
-      ]
-    },
-    {
-      "file": "scripts/books/Book1.luc",
-      "op": "force_return_false",
-      "markers": [
-        "Whoah! That really heats things up! Get it? Heats things up?"
-      ]
-    },
-    {
-      "file": "scripts/books/Book2.luc",
-      "op": "force_return_false",
-      "markers": [
-        "Now, I must find the great weapon Codex spoke of, and quickity-split!"
-      ]
-    },
-    {
-      "file": "scripts/books/Book2.luc",
-      "op": "force_return_false",
-      "markers": [
-        "So woozy... What is that in the distance, a tent!?  I'm saved!"
-      ]
-    },
-    {
-      "file": "scripts/books/Book3.luc",
-      "op": "force_return_false",
-      "markers": [
-        "Please, monster, have pity on us!"
-      ]
-    },
-    {
-      "file": "scripts/books/Book3.luc",
-      "op": "force_return_false",
-      "markers": [
-        "All right! One quick squirm and I should be there!"
-      ]
-    },
-    {
-      "file": "scripts/books/Book3.luc",
-      "op": "force_return_false",
-      "markers": [
-        "Your quest is at an end, puny one. Your friends are gone."
-      ]
-    }
-  ]
+  "transforms": {
+    "ba1": [
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "force_return_false",
+        "function": "Book:HasPanCompleteDialog"
+      },
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "append_bound_method",
+        "class": "Book",
+        "method": "HasVictoryCompleteDialog",
+        "source": "NoVictoryDialog.lua"
+      },
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "inject_global_call",
+        "function": "Book:LoadChapterResources",
+        "global": "profile",
+        "method": "Set",
+        "args": [
+          {
+            "str": "AllowXPBar"
+          },
+          {
+            "bool": true
+          }
+        ],
+        "at_pc": 0
+      },
+      {
+        "file": "scripts/books/Book1.luc",
+        "op": "force_return_false",
+        "function": "Book1:OnVictoryComplete"
+      },
+      {
+        "file": "scripts/books/Book1.luc",
+        "op": "force_return_false",
+        "function": "Book1:OnPanComplete"
+      },
+      {
+        "file": "scripts/books/Book2.luc",
+        "op": "force_return_false",
+        "function": "Book2:InitialTilesDone"
+      },
+      {
+        "file": "scripts/books/Book2.luc",
+        "op": "force_return_false",
+        "function": "Book2:OnVictoryComplete"
+      },
+      {
+        "file": "scripts/books/Book3.luc",
+        "op": "force_return_false",
+        "function": "Book3:OnVictoryComplete"
+      },
+      {
+        "file": "scripts/books/Book3.luc",
+        "op": "force_return_false",
+        "function": "Book3:InitialTilesDone"
+      },
+      {
+        "file": "scripts/books/Book3.luc",
+        "op": "force_return_false",
+        "function": "Book3:OnPanComplete"
+      },
+      {
+        "file": "scripts/books/Book2.luc",
+        "op": "append_bound_method",
+        "class": "Book2",
+        "method": "HasInitialTileDialog",
+        "source": "Book2NoIntro.lua"
+      },
+      {
+        "file": "scripts/books/Book3.luc",
+        "op": "append_bound_method",
+        "class": "Book3",
+        "method": "HasInitialTileDialog",
+        "source": "Book3NoIntro.lua"
+      }
+    ],
+    "ba2": [
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "force_return_false",
+        "function": "Book:HasPanCompleteDialog"
+      },
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "append_bound_method",
+        "class": "Book",
+        "method": "HasVictoryCompleteDialog",
+        "source": "NoVictoryDialog.lua"
+      },
+      {
+        "file": "scripts/books/Book4.luc",
+        "op": "append_bound_method",
+        "class": "Book4",
+        "method": "HasInitialTileDialog",
+        "source": "Book4SeenIntro.lua"
+      },
+      {
+        "file": "scripts/books/Book4.luc",
+        "op": "force_return_false",
+        "function": "Book4:OnPanComplete"
+      },
+      {
+        "file": "scripts/books/Book5.luc",
+        "op": "force_return_false",
+        "function": "Book5:OnPanComplete"
+      },
+      {
+        "file": "scripts/books/Book6.luc",
+        "op": "force_return_false",
+        "function": "Book6:OnPanComplete"
+      },
+      {
+        "file": "scripts/books/Book5.luc",
+        "op": "append_bound_method",
+        "class": "Book5",
+        "method": "HasInitialTileDialog",
+        "source": "Book5NoIntro.lua"
+      },
+      {
+        "file": "scripts/books/Book5.luc",
+        "op": "append_bound_method",
+        "class": "Book5",
+        "method": "InitialTilesDone",
+        "source": "Book5StartFight.lua"
+      },
+      {
+        "file": "scripts/books/Book6.luc",
+        "op": "append_bound_method",
+        "class": "Book6",
+        "method": "HasInitialTileDialog",
+        "source": "Book6NoIntro.lua"
+      },
+      {
+        "file": "scripts/books/Book6.luc",
+        "op": "append_bound_method",
+        "class": "Book6",
+        "method": "InitialTilesDone",
+        "source": "Book6StartFight.lua"
+      }
+    ]
+  }
 }

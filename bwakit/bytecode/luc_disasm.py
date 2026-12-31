@@ -40,26 +40,58 @@ RK_THRESHOLD = 250
 #   '~' suffix - a variant that shares/branches into another op's handler and
 #                differs only in minor return/dispatch handling (e.g. several
 #                CALL forms); semantics for disassembly reading are equivalent.
-# opcode map deduplicated: single source of truth is luc_transcode.POPCAP_OPS
-from bwakit.bytecode.luc_transcode import POPCAP_OPS
-
-# POPCAP_OPS is the community map the transcoder keys on. What each op does, per the
-# transcoder's special cases and the corpus: 31 is the generic-for step and 32 its entry
-# jump (all 814 op 32s target an op 31), 33/34 are SETLIST (fixed count / to the top),
-# 36/43 are SELF, 37 SETGLOBAL, 17 MOD, 46 FLOOR. 16 and 47 never occur.
+# 31 is the generic-for step and 32 its entry jump, 33/34 are SETLIST (fixed count / to the
+# top), 36/43 are SELF, 37 SETGLOBAL, 17 MOD, 46 FLOOR. 16 and 47 never occur.
 OPNAMES = {
-    **POPCAP_OPS,
+    0: "MOVE",
+    1: "LOADK",
+    2: "LOADBOOL",
+    3: "LOADNIL",
+    4: "GETUPVAL",
+    5: "GETGLOBAL",
+    6: "GETTABLE",
+    7: "SETGLOBAL",
+    8: "SETUPVAL",
+    9: "SETTABLE",
+    10: "NEWTABLE",
+    11: "SELF",
+    12: "ADD",
+    13: "SUB",
+    14: "MUL",
+    15: "DIV",
     16: "OP16",
     17: "MOD",
+    18: "UNM",
+    19: "NOT",
+    20: "LEN",
+    21: "CONCAT",
+    22: "JMP",
+    23: "EQ",
+    24: "LT",
+    25: "LE",
+    26: "TEST",
+    27: "CALL",
+    28: "CALL~",
+    29: "RETURN",
+    30: "FORLOOP",
     31: "TFORLOOP",
     32: "TFORPREP",
     33: "SETLIST",
     34: "SETLIST_TOP",
+    35: "VARARG",
     36: "SELF~",
     37: "SETGLOBAL~",
+    38: "SETTABLE_G",
+    39: "SETTABLE_G~",
+    40: "SETTABLE_G~",
+    41: "SETGLOBAL~",
+    42: "GETGLOBAL~",
     43: "SELF~",
+    44: "CALL~",
+    45: "CALL~",
     46: "FLOOR",
     47: "OP47",
+    48: "CLOSURE",
 }
 
 
@@ -254,34 +286,3 @@ if __name__ == "__main__":
 
     p = parse(sys.argv[1])
     print(disasm_proto(p))
-
-
-# Operand-role helpers.
-# A=(ins>>24)&0xFF. For EVERY iABC op, F15=(ins>>15)&0x1FF plays stock 5.1's B role and
-# F6=(ins>>6)&0x1FF its C role (decode_insn returns them as b, c) -- cross-checked
-# instruction by instruction against the transcoded stock .luac:
-#   SETTABLE R(A)[RK(F15)] := RK(F6)          GETTABLE R(A) := R(F15)[RK(F6)]
-#   SELF R(A+1) := R(F15); R(A) := R(F15)[RK(F6)]      CALL nargs+1 = F15, nresults+1 = F6
-#   arithmetic and compares: left = F15, right = F6
-def tbl_settable(ins):
-    """Return (table_reg, key_rk, val_rk) for a SETTABLE instruction."""
-    a = (ins >> 24) & 0xFF
-    f6 = (ins >> 6) & 0x1FF
-    f15 = (ins >> 15) & 0x1FF
-    return a, f15, f6
-
-
-def tbl_gettable(ins):
-    """Return (dst_reg, table_rk, key_rk) for a GETTABLE instruction."""
-    a = (ins >> 24) & 0xFF
-    f6 = (ins >> 6) & 0x1FF
-    f15 = (ins >> 15) & 0x1FF
-    return a, f15, f6
-
-
-def self_method(ins):
-    """Return (base_reg, obj_rk, method_rk) for a SELF instruction."""
-    a = (ins >> 24) & 0xFF
-    f6 = (ins >> 6) & 0x1FF
-    f15 = (ins >> 15) & 0x1FF
-    return a, f15, f6

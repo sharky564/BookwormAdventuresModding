@@ -1,27 +1,21 @@
 """Give a specific enemy custom stats: clone its creature into a new self-contained class and
-point a chapter slot at the clone. Uses the compile pipeline (game.creatures), so it needs the
-Lua toolchain (unluac + luac); the surgical mods (hp_scaling, enemy_swap) do not.
+point a chapter slot at the clone.
 
 A clone spec is `book:chapter:slot=source_creature,new_name[,hp]` (1-based book/chapter/slot).
 source_creature is a creature path ("creatures/Book2/Dracula") or a bare name resolved under the
-slot's book. The clone .luc is written to scripts/creatures/Book{book}/{new_name}.luc and the
-slot is repointed to it. Example: 1:1:1=Cerberus,CerberusElite,40 puts a 40-HP Cerberus clone at
-Book 1, Chapter 1, slot 1."""
+slot's book. The clone .luc is added as scripts/creatures/Book{book}/{new_name}.luc and the
+slot (books/ roster and packs/ preload) is repointed to it. Example: 1:1:1=Cerberus,CerberusElite,40
+puts a 40-HP Cerberus clone at Book 1, Chapter 1, slot 1. Cloning a boss also clones its
+treasure award."""
 
-import shutil
-import pathlib
 import argparse
 
-from bwakit.bytecode import luc_transcode as T, luc_inverse_transcode as INV
-from bwakit import popcap_pak_repack as R
 from bwakit.game import encounters, creatures
 
 
-def build(src, base_pak, out_pak, clones, *, unluac_jar, luac, keep_stage=False):
+def gen_ops(src, clones):
     """clones = [(book, chapter, slot, source_creature, new_name, hp), ...] (1-based)."""
-    stage = pathlib.Path(str(out_pak) + ".stage")
-    shutil.rmtree(stage, ignore_errors=True)
-    by_book, made = {}, []
+    ops, by_book = [], {}
     for book, chap, slot, source_creature, new_name, hp in clones:
         book = int(book)
         sc = (
@@ -29,42 +23,18 @@ def build(src, base_pak, out_pak, clones, *, unluac_jar, luac, keep_stage=False)
             if "/" in source_creature
             else f"creatures/Book{book}/{source_creature}"
         )
-        clone_bytes = creatures.clone(
+        data = creatures.clone(
             f"{src}/scripts/{sc}.luc",
             new_name,
             hp=(None if hp is None else int(hp)),
-            unluac_jar=unluac_jar,
-            luac=luac,
         )
-        outp = stage / "scripts" / "creatures" / f"Book{book}" / f"{new_name}.luc"
-        outp.parent.mkdir(parents=True, exist_ok=True)
-        outp.write_bytes(clone_bytes)
-        by_book.setdefault(book, []).append(
-            (int(chap), int(slot), f"creatures/Book{book}/{new_name}")
-        )
-        made.append(
-            {
-                "book": book,
-                "chapter": int(chap),
-                "slot": int(slot),
-                "source": sc,
-                "clone": f"creatures/Book{book}/{new_name}",
-                "hp": hp,
-                "bytes": len(clone_bytes),
-            }
-        )
-    for book, slots in sorted(by_book.items()):
-        chunk = T.parse_full(f"{src}/scripts/packs/Book{book}.luc")
-        p = encounters.chapter_scripts_proto(chunk)
-        for chap, slot, path in slots:
-            encounters.set_slot(p, chap - 1, slot - 1, path)
-        od = stage / "scripts" / "packs"
-        od.mkdir(parents=True, exist_ok=True)
-        (od / f"Book{book}.luc").write_bytes(INV.emit_popcap(chunk))
-    subbed = R.repack(base_pak, str(stage), out_pak)[1]
-    if not keep_stage:
-        shutil.rmtree(stage, ignore_errors=True)
-    return {"clones": made, "subbed": subbed, "out": str(out_pak)}
+        path = f"creatures/Book{book}/{new_name}"
+        ops.append({"op": "replace_file", "file": f"scripts/{path}.luc", "data": data,
+                    "add": True, "note": f"{new_name}: clone of {sc}"})
+        by_book.setdefault(book, {})[(int(chap), int(slot))] = path
+    for b, ch in sorted(by_book.items()):
+        ops += encounters.roster_ops(src, b, ch)
+    return ops
 
 
 def _parse_spec(spec):
@@ -80,8 +50,6 @@ def cli(args):
     ap.add_argument("--src", required=True, help="extracted pak root")
     ap.add_argument("--base", required=True)
     ap.add_argument("-o", "--out", required=True)
-    ap.add_argument("--unluac", required=True, help="path to unluac.jar")
-    ap.add_argument("--luac", required=True, help="path to luac 5.1 binary")
     ap.add_argument(
         "clones",
         nargs="+",
@@ -89,13 +57,8 @@ def cli(args):
         help="book:chapter:slot=source_creature,new_name[,hp], e.g. 1:1:1=Cerberus,CerberusElite,40",
     )
     a = ap.parse_args(args)
-    print(
-        build(
-            a.src,
-            a.base,
-            a.out,
-            [_parse_spec(c) for c in a.clones],
-            unluac_jar=a.unluac,
-            luac=a.luac,
-        )
-    )
+    from modkit.build import build_ops
+
+    ops = gen_ops(a.src, [_parse_spec(c) for c in a.clones])
+    build_ops(a.base, a.src, ops, a.out, owner="enemy-clone")
+    print({"clones": len(a.clones), "out": a.out})

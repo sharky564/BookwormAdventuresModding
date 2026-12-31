@@ -4,6 +4,22 @@ one, so unrelated uses are never disturbed. Both the stat mods (hp_scaling) and 
 editor (game.encounters) build on these."""
 
 
+# RK operands are 9 bits with constants from 250 up, so only indices 0..261 fit.
+RK_MAX_INDEX = 0x1FF - 250
+
+
+def rk(idx):
+    """The RK operand for constant `idx`; raises past PopCap's 261-constant RK window
+    (a wrapped index would silently read a register instead)."""
+    if not 0 <= idx <= RK_MAX_INDEX:
+        raise ValueError(
+            "constant index %d is past PopCap's RK limit (%d): this function has too "
+            "many constants to reference a new one from an instruction operand"
+            % (idx, RK_MAX_INDEX)
+        )
+    return 250 + idx
+
+
 def append_const(proto, const):
     """Append a (type, value) constant, deduplicating exact matches. Returns its index."""
     for i, c in enumerate(proto.consts):
@@ -67,7 +83,7 @@ def patch_compare_rk(proto, opcode, operand, from_num, to_num):
     w = proto.code[pc]
     ctype = fk[((w >> shift) & 0x1FF) - 250]
     ni = append_const(proto, (ctype, int(to_num) if ctype == "int" else float(to_num)))
-    proto.code[pc] = (w & ~(0x1FF << shift)) | ((250 + ni) << shift)
+    proto.code[pc] = (w & ~(0x1FF << shift)) | (rk(ni) << shift)
     return pc
 
 
@@ -107,7 +123,7 @@ def patch_compare_rk_all(chunk, opcode, operand, from_num, to_num):
             ni = append_const(
                 p, (ctype, int(to_num) if ctype == "int" else float(to_num))
             )
-            p.code[pc] = (w & ~(0x1FF << shift)) | ((250 + ni) << shift)
+            p.code[pc] = (w & ~(0x1FF << shift)) | (rk(ni) << shift)
             n += 1
     return n
 
@@ -135,49 +151,3 @@ def scale_loadks(proto, pcs, factor):
         proto.code[pc] = 1 | (a << 24) | (ni << 6)
     return out
 
-
-def set_xp(proto, value):
-    """Set self.mXP = value in a creature Init proto by repointing the mXP SETTABLE's value
-    constant (or the LOADK feeding it) to a fresh constant -- never mutating a shared const.
-    The engine runs assignments in order, so the LAST mXP write is the one that sticks (a few
-    creatures assign it twice); this edits that one. Returns True if found and repointed."""
-
-    def _s(v):
-        return (
-            v.split(b"\x00")[0].decode("latin1", "replace")
-            if isinstance(v, bytes)
-            else v
-        )
-
-    ki = {i for i, (t, v) in enumerate(proto.consts) if _s(v) == "mXP"}
-    if not ki:
-        return False
-    hits = [
-        pc
-        for pc, w in enumerate(proto.code)
-        if (w & 0x3F) == 9
-        and ((w >> 15) & 0x1FF) >= 250
-        and (((w >> 15) & 0x1FF) - 250) in ki
-    ]
-    if not hits:
-        return False
-    pc = hits[-1]  # last write wins at runtime
-    w = proto.code[pc]
-    C = (w >> 6) & 0x1FF
-    if C >= 250:  # value is a constant -> repoint it
-        ctype = proto.consts[C - 250][0]
-        ni = append_const(
-            proto, (ctype, int(value) if ctype == "int" else float(value))
-        )
-        proto.code[pc] = (w & ~(0x1FF << 6)) | ((250 + ni) << 6)
-        return True
-    for j in range(pc - 1, -1, -1):  # value in a register -> repoint its LOADK
-        wj = proto.code[j]
-        if (wj & 0x3F) == 1 and ((wj >> 24) & 0xFF) == C:
-            ctype = proto.consts[(wj >> 6) & 0x3FFFF][0]
-            ni = append_const(
-                proto, (ctype, int(value) if ctype == "int" else float(value))
-            )
-            proto.code[j] = 1 | (C << 24) | (ni << 6)
-            return True
-    return False

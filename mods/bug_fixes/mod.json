@@ -1,0 +1,174 @@
+{
+  "id": "bug_fixes",
+  "name": "Bug Fixes",
+  "version": "1.0.0",
+  "games": [
+    "ba1",
+    "ba2"
+  ],
+  "description": "Fixes bugs in the original games: quitting after killing a boss head no longer skips its turn, treasures that did nothing or less than they say now work as described, and the game frees the animations (and, in Volume 2, the music) it used to leak. The README lists every fix.",
+  "author": "you",
+  "apply_order": 5,
+  "requires": [],
+  "conflicts": [],
+  "transforms": {
+    "ba1": [
+      {
+        "file": "scripts/creatures/Book1/Hydra.luc",
+        "op": "append_script",
+        "source": "BossHeads.lua",
+        "names": {
+          "CLASS": "Hydra",
+          "REPLAY": "false",
+          "FLAG": "HydraDeletedHeadNum"
+        }
+      },
+      {
+        "file": "scripts/creatures/Book2/SphinxPuzzle.luc",
+        "op": "append_script",
+        "source": "BossHeads.lua",
+        "names": {
+          "CLASS": "SphinxPuzzle",
+          "REPLAY": "false",
+          "FLAG": "SphinxDeletedHeadNum"
+        }
+      },
+      {
+        "file": "scripts/creatures/Book3/Codex.luc",
+        "op": "append_script",
+        "source": "BossHeads.lua",
+        "names": {
+          "CLASS": "Codex",
+          "REPLAY": "false",
+          "FLAG": "CodexDeletedHeadNum"
+        }
+      },
+      {
+        "file": "scripts/main.luc",
+        "op": "append_script",
+        "source": "SaveHead.lua",
+        "names": {
+          "REPLAY": "false"
+        }
+      },
+      {
+        "file": "scripts/BattleEngine.luc",
+        "op": "append_script",
+        "source": "SweepAnimations.lua"
+      },
+      {
+        "file": "scripts/PAMAnimator.luc",
+        "op": "append_script",
+        "source": "FreeAnimations.lua"
+      },
+      {
+        "file": "scripts/treasures/HephaestusHammer.luc",
+        "op": "append_script",
+        "source": "ExtraDamage.lua",
+        "names": {
+          "CLASS": "HephaestusHammer",
+          "WHEN": "true"
+        }
+      }
+    ],
+    "ba2": [
+      {
+        "file": "scripts/creatures/Book4/Caterpillar.luc",
+        "op": "append_script",
+        "source": "BossHeads.lua",
+        "names": {
+          "CLASS": "Caterpillar",
+          "REPLAY": ":gReplayMode",
+          "FLAG": "CaterpillarDeletedHeadNum"
+        }
+      },
+      {
+        "file": "scripts/creatures/Book5/MonkeyKing.luc",
+        "op": "append_script",
+        "source": "BossHeads.lua",
+        "names": {
+          "CLASS": "MonkeyKing",
+          "REPLAY": ":gReplayMode",
+          "FLAG": "MonkeyKingDeletedHeadNum"
+        }
+      },
+      {
+        "file": "scripts/creatures/Book6/DanceBattle.luc",
+        "op": "append_script",
+        "source": "BossHeads.lua",
+        "names": {
+          "CLASS": "DanceBattle",
+          "REPLAY": ":gReplayMode",
+          "FLAG": "DanceBattleDeletedHeadNum"
+        }
+      },
+      {
+        "file": "scripts/creatures/Book6/TheMachine.luc",
+        "op": "append_script",
+        "source": "BossHeads.lua",
+        "names": {
+          "CLASS": "TheMachine",
+          "REPLAY": ":gReplayMode",
+          "FLAG": "TheMachineDeletedHeadNum"
+        }
+      },
+      {
+        "file": "scripts/main.luc",
+        "op": "append_script",
+        "source": "SaveHead.lua",
+        "names": {
+          "REPLAY": "gReplayMode"
+        }
+      },
+      {
+        "file": "scripts/BattleEngine.luc",
+        "op": "append_script",
+        "source": "SweepAnimations.lua"
+      },
+      {
+        "file": "scripts/BattleEngine.luc",
+        "op": "append_script",
+        "source": "ArenaSubmit.lua"
+      },
+      {
+        "file": "scripts/PAMAnimator.luc",
+        "op": "append_script",
+        "source": "FreeAnimations.lua"
+      },
+      {
+        "file": "scripts/treasures/MonkeyKingCompanion.luc",
+        "op": "append_script",
+        "source": "ExtraDamage.lua",
+        "names": {
+          "CLASS": "MonkeyKingCompanion",
+          "WHEN": "gMKForm == \"ant\""
+        }
+      },
+      {
+        "file": "scripts/effects/HealEffect.luc",
+        "op": "append_script",
+        "source": "HealBonus.lua"
+      },
+      {
+        "file": "scripts/tiles/GarnetTile.luc",
+        "op": "append_script",
+        "source": "PowerDownTurns.lua"
+      },
+      {
+        "file": "scripts/treasures/IronRod.luc",
+        "op": "append_script",
+        "source": "IronRodPoison.lua"
+      },
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "append_script",
+        "source": "FreeMusic.lua"
+      },
+      {
+        "file": "scripts/creatures/Book0/Stuffy.luc",
+        "op": "append_script",
+        "source": "StuffyShuffle.lua"
+      }
+    ]
+  }
+}

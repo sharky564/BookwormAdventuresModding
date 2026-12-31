@@ -14,10 +14,7 @@
     {
       "file": "scripts/books/Book.luc",
       "op": "inject_global_call",
-      "markers": [
-        "CurrentStage",
-        "SetScrambleVisible"
-      ],
+      "function": "Book:LoadChapterResources",
       "global": "profile",
       "method": "Set",
       "args": [

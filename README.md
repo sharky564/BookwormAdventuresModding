@@ -61,26 +61,56 @@ never cumulatively, so you can't paint yourself into a corner.
 
 |Mod|What it does|BA1|BA2|
 |-|-|:-:|:-:|
+|**Bug Fixes**|Fixes bugs in the original games; see [the list](#what-bug-fixes-changes).|✅|✅|
 |**Custom / Expanded Dictionary**|Swap the word list - bundled ~300k words, or **point at your own `.txt`** (one word per line).|✅|✅|
 |**Late-Game Enemy HP Scaling**|Scales late-game enemy HP up by how far ahead their attack power is; `d` dials intensity.|✅|✅|
-|**Randomizer**|Shuffles which enemies you fight (and optionally each boss's treasure) from a seed. A **0–10** dial runs from within-chapter up to fully random; optional HP/XP rebalancing keeps moved enemies fair.|✅|-|
-|**Enemy Resistance Scaling**|Later enemies take progressively less damage.|✅|-|
-|**Misunderstanding Rack**|Every rack always spells MISUNDERSTANDING.|✅|-|
-|**Disable Cutscene Dialog**|Skips the story dialog.|✅|-|
-|**Skip Intro Tutorial**|Marks the intro tile tutorial done so chapter 1.1 is playable without it.|✅|-|
+|**Randomizer**|Shuffles which enemies you fight (and optionally each boss's treasure) from a seed. A **0–10** dial runs from within-chapter up to fully random; optional HP/XP rebalancing keeps moved enemies fair. Moved enemies can lose their own sounds. The treasure shuffle is BA1-only.|✅|✅|
+|**Enemy Resistance Scaling**|Later enemies take progressively less damage.|✅|✅|
+|**Misunderstanding Rack**|Every rack always spells MISUNDERSTANDING (not in mini-games, the arena or BA2's Stuffy prologue). Needs **Skip Intro Tutorial**.|✅|✅|
+|**Disable Cutscene Dialog**|Skips the story dialog around fights. BA2 keeps the prologue, two lessons, and the talks on the map.|✅|✅|
+|**Skip Intro Tutorial**|Marks the intro tile tutorial done so chapter 1.1 (BA1) or the Stuffy prologue (BA2) is playable without it.|✅|✅|
 |**XP & Leveling From The Start**|Turns the level-up bar on from chapter 1.1.|✅|-|
 |**Gems / Potions / Scramble From The Start**|Unlock the special tile mechanics immediately.|✅|-|
 
 BA2 already unlocks gems/potions/XP/scramble by default, so those mods are BA1-only.
-More BA2 coverage is in progress.
 
 The builder resolves compatibility for you: mods that touch different things stack
 automatically, and a genuine conflict is reported *before* it builds.
 
-> **A note on `luac`:** most mods (dictionary, HP scaling, randomizer, the unlock mods,
-> skip-tutorial) work with no extra setup. Two mods that inject *new* script code -
-> **Enemy Resistance** and **Misunderstanding Rack** - need a PopCap-compatible `luac`
-> compiler on your `PATH` (or set `BWA_LUAC`). Everything else is pure byte-editing.
+## What Bug Fixes changes
+
+**Both games**
+
+- **Quitting right after beating one head of a multi-head boss.** Going back in used to
+  give you the next head, with the old head's last bit of health, the same rack, and your
+  turn. Now you go back to the start of the turn that beat it. This covers the Hydra, the
+  Sphinx and the Codex; the Caterpillar, the Monkey King, the Dance Battle and the Machine.
+- **Memory.** Animations the game had finished with stayed in memory every time you left a
+  fight and came back. They are now freed as each fight starts.
+
+**Bookworm Adventures**
+
+- **Hephaestus' Hammer** now does its extra half heart of damage.
+
+**Volume 2**
+
+- **Adventure Replay** no longer starts a multi-head boss you have beaten at its last head.
+- **Arena.** A word can no longer be sent while Lex is still attacking, to go off by itself
+  when he is done or as the next boss starts.
+- **Prologue.** Stuffy always shuffles the tiles before the Scramble lesson. About 1 time in
+  50 he used to attack instead.
+- **Music.** A chapter's two songs were loaded again on every visit without freeing the old
+  copies.
+- **Monkey King (ant form)** now does his extra half heart of damage.
+- **Super Sutra** and **Book of the Dead** now raise all healing on Lex, not just potions.
+- **Gumdrop Necklace** (+1) and **Collapsible Iron Rod** (+2) now lengthen a garnet's
+  power-down, as they do poison.
+- **Collapsible Iron Rod** now adds 2 turns when you poison an enemy that is already
+  poisoned, not 1.
+
+Left alone, because it isn't in the scripts or looks intended: neither game can use more
+than 2 GB of memory (that is set in the `.exe`), Stuffy's heads in the prologue, and the
+songs loaded again at an arena checkpoint, where freeing them would cut the music off.
 
 ## Custom dictionaries
 
@@ -88,7 +118,10 @@ The **Custom / Expanded Dictionary** mod takes any plain-text word list - one wo
 line. Leave its **Word list file** box blank for the bundled ~300k list, or paste the
 full path to your own file. Words are uppercased, filtered to A–Z, de-duplicated,
 sorted, and length-gated to **3–16 letters** (the engine's limit), so whatever you feed
-it loads cleanly. There's a tiny sample at [`examples/custom-words.txt`](examples/custom-words.txt).
+it loads cleanly. UTF-8 and UTF-16 files both work. A path that doesn't exist fails the
+build rather than quietly using the bundled list. In BA1, the words the story needs
+(PLAY for the tutorial; SKY, WALL, FIST, TRUTH, WATER for the Sphinx) are added if your
+list lacks them. There's a tiny sample at [`examples/custom-words.txt`](examples/custom-words.txt).
 
 ## Command line (optional)
 
@@ -106,6 +139,21 @@ python -m modkit.client restore
 `--set ID.KEY=VALUE` overrides any mod option (repeatable). `build` always composes from
 the pristine template, so a new selection is just another `build`.
 
+### Toolkit commands
+
+`python -m bwakit.cli` works on the game's files directly:
+
+|Command|What it does|
+|-|-|
+|`unpack`, `repack`|Take a `main.pak` apart, or put changed files back into one.|
+|`decompile`, `compile`|Turn the game's scripts into source and back, byte for byte ([docs/POPLUA.md](docs/POPLUA.md)).|
+|`save show`, `dump`, `diff`|Look at a save file, or compare two.|
+|`save set`, `export`, `import`|Change a save: health, position, rack, gems, potions, treasures, any other value. `import` needs Python 3.11.|
+|`build`|Build a pak from mods in the catalog.|
+|`mod enemy-swap`, `mod enemy-clone`, `mod dialog`|Put a different enemy in a slot, copy an enemy with new health, or reword enemy dialog.|
+
+Add `-h` to any of them for the options.
+
 ## For developers / modders
 
 * [**ARCHITECTURE.md**](ARCHITECTURE.md) - the composable transform engine, the three mod
@@ -116,6 +164,8 @@ PyInstaller so end users don't need Python installed.
 Actions compiles the Windows/macOS/Linux binaries and attaches them to that Release.
 * Mods are folders under `mods/<id>/` with a `mod.json`; the core library
 (unpack / repack / bytecode / builders) is the vendored `bwakit/` package.
+* `python tools/check_mods.py` lints the catalog (`--originals DIR` also builds every mod
+against your extracted files); `python -m pytest tests` runs the logic tests.
 
 ## Legal & credits
 

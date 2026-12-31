@@ -100,7 +100,6 @@ def cmd_status(a):
     print("modded  : %s" % st["modded_dir"])
     print("exe     : %s" % st.get("exe"))
     print("template: %s  (sha256 %s...)" % (st["template"], st["template_sha256"][:16]))
-    print("luac    : %s" % (core.luac() or "NOT FOUND (code-inject mods need it)"))
     print("installed: %s" % (", ".join(st["installed"]) or "(vanilla -- run build)"))
 
 
@@ -114,7 +113,10 @@ def cmd_launch(a):
 
 
 def cmd_restore(a):
-    core.restore()
+    try:
+        core.restore()
+    except Exception as e:
+        sys.exit(str(e))
     print("Restored modded main.pak to the unmodded template.")
 
 

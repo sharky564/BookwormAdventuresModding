@@ -1,63 +1,59 @@
 """Seeded randomizer for Bookworm Adventures.
 
 Reorders creatures by repointing the AddEnemy name constants in books/Book{N}.luc (the
-roster the engine fights). packs/Book{N}.luc only *preloads* each chapter's scripts, so any
-cross-chapter move must resync it or `Name:new()` crashes on an unloaded creature.
-Deterministic: a given (seed, options) always yields the same pak.
+roster the engine fights) and, slot for slot, the preload paths in packs/Book{N}.luc: the
+engine loads creature scripts from packs/ by position, from the stage it resumes at, so the
+two must agree at every level or `Name:new()` crashes on an unloaded creature. Creatures
+that books/ code names directly (the cutscene owners: Circe, MamaRoc, WolfMan, ...) and the
+multi-phase survival bosses never move. Deterministic: a given (seed, options) always yields
+the same ops.
 
 level = the 0-10 shuffle scale (see _REACH_CH). treasures = shuffle boss awards within each
 book, as composable repoint_global transforms. Bosses + the Book 1 tutorial stay fixed by default.
 """
 
+import functools
 import random
-import shutil
-import pathlib
 import argparse
 import os
 
-from bwakit.bytecode import luc_transcode as T, luc_inverse_transcode as INV
-from bwakit import popcap_pak_repack as R
+from bwakit.bytecode import luc_file as T
 from bwakit.game import encounters as E
 from bwakit.game.power_table import POWER_TABLE
 
-BOOKS = (1, 2, 3)
-_TUTORIAL = (1, 1)  # (book, chapter) of the scripted intro -- never shuffle
-# Multi-phase/survival bosses have bespoke scripting; moving them desyncs it, so they stay put.
-_SURVIVAL = {"Hydra", "SphinxPuzzle", "Codex"}
+# Shuffled books per game. BA2's Book 0 is one scripted fight (Stuffy), so it never takes part.
+_BOOKS = {"ba1": (1, 2, 3), "ba2": (4, 5, 6)}
+_TUTORIAL = (1, 1)  # (book, chapter) of BA1's scripted intro -- never shuffle
+# Multi-phase/survival bosses have bespoke scripting, and art only their own chapter loads;
+# moving them desyncs it, so they stay put.
+_SURVIVAL = {
+    "Hydra", "SphinxPuzzle", "Codex",
+    "Caterpillar", "MonkeyKing", "DanceBattle", "TheMachine",
+}
+
+
+def _books(src):
+    from modkit.build import detect_game
+
+    return _BOOKS[detect_game(src)]
 
 
 # ---- enemy roster -------------------------------------------------------------------
 
 
 def _book_slots(src, b):
-    """Parse one book and return (packs_chunk, books_chunk, packs_proto, books_proto,
-    slots) where slots is a list of mutable rows
-        [chapter, idx_in_chapter, is_boss, b_pc, b_kidx, p_pc, p_kidx, name, path]
-    aligned 1:1 between the books/ roster and the packs/ preloader (verified)."""
+    """Parse one book: (packs_chunk, books_chunk, packs_proto, books_proto, slots, pinned),
+    slots = mutable rows [chapter, idx_in_chapter, is_boss, b_pc, b_kidx, p_pc, p_kidx,
+    name, path] aligned 1:1 between books/ and packs/; pinned = names books/ code uses."""
     packs = T.parse_full("%s/scripts/packs/Book%d.luc" % (src, b))
-    pproto = E.chapter_scripts_proto(packs)
-    pchaps = E.chapter_slots(pproto)
-    names = {p.split("/")[-1] for ch in pchaps for _, _, p in ch}
     books = T.parse_full("%s/scripts/books/Book%d.luc" % (src, b))
-    bproto = E.book_roster_proto(books, names)
-    broster = E.book_roster_slots(bproto, names)
-    slots, bi = [], 0
-    for ci, pch in enumerate(pchaps, start=1):
-        n = len(pch)
-        for j, (p_pc, p_kidx, path) in enumerate(pch):
-            b_pc, b_kidx, bchap, bname = broster[bi]
-            bi += 1
-            assert bname == path.split("/")[-1] and bchap == ci, (
-                "Book%d misalignment at flat %d: books(%s ch%d) vs packs(%s ch%d)"
-                % (b, bi - 1, bname, bchap, path.split("/")[-1], ci)
-            )
-            slots.append([ci, j, j == n - 1, b_pc, b_kidx, p_pc, p_kidx, bname, path])
-    return packs, books, pproto, bproto, slots
+    pproto, bproto, slots = E.book_slots(packs, books)
+    return packs, books, pproto, bproto, slots, E.pinned_names(books, bproto, slots)
 
 
 # ---- 0-10 shuffle scale --------------------------------------------------------------
 # 0  = no shuffle
-# 1  = within each chapter (strict; packs/ untouched)
+# 1  = within each chapter (strict)
 # 2-5 = within each book, locality widening from ~2 chapters (2) to the whole book (5)
 # 6-9 = across all books, locality widening from ~1.5 books (6) toward near-global (9)
 # 10 = completely random (global)
@@ -74,8 +70,8 @@ _REACH_CH = {
 }  # sigma, in "chapters"
 
 
-def _eligible(b, s, include_tutorial):
-    if s[7] in _SURVIVAL:  # multi-phase survival fights never move
+def _eligible(per_book, b, s, include_tutorial):
+    if s[7] in _SURVIVAL or s[7] in per_book[b][5]:  # survival fights, cutscene owners
         return False
     if (b, s[0]) == _TUTORIAL and not include_tutorial:
         return False
@@ -103,13 +99,16 @@ def _assign(src, seed, level, keep_bosses, include_tutorial=False):
     """Deterministic creature->slot assignment (no file writes). Returns
     (per_book, orig, name2path). `level` is the 0-10 shuffle scale (see _REACH_CH); shared by
     _roster_transforms and the HP/XP balancers so all three use the same permutation."""
-    per_book = {b: _book_slots(src, b) for b in BOOKS}
-    name2path = {s[7]: s[8] for b in BOOKS for s in per_book[b][4]}
-    orig = {
-        (b, i): per_book[b][4][i][7] for b in BOOKS for i in range(len(per_book[b][4]))
-    }
     level = int(level)
-    if level <= 0:
+    if not 0 <= level <= 10:
+        raise ValueError("randomizer level must be 0-10, got %d" % level)
+    books = _books(src)
+    per_book = {b: _book_slots(src, b) for b in books}
+    name2path = {s[7]: s[8] for b in books for s in per_book[b][4]}
+    orig = {
+        (b, i): per_book[b][4][i][7] for b in books for i in range(len(per_book[b][4]))
+    }
+    if level == 0:
         return per_book, orig, name2path
 
     def chap_sigma(members, lvl):
@@ -120,124 +119,95 @@ def _assign(src, seed, level, keep_bosses, include_tutorial=False):
             len(members) / chaps
         )  # reach(chapters) * avg chapter size(slots)
 
+    def members(boss, scope):
+        return [
+            (b, i)
+            for b in scope
+            for i, s in enumerate(per_book[b][4])
+            if s[2] == boss and _eligible(per_book, b, s, include_tutorial)
+        ]
+
     # --- non-boss enemies ---
     if level == 1:  # strict within-chapter
         groups = {}
-        for b in BOOKS:
-            for i, s in enumerate(per_book[b][4]):
-                if not s[2] and _eligible(b, s, include_tutorial):
-                    groups.setdefault((b, s[0]), []).append((b, i))
+        for b, i in members(False, books):
+            groups.setdefault((b, per_book[b][4][i][0]), []).append((b, i))
         for key, mem in groups.items():
             _shuffle_members(per_book, mem, seed, level, key, None)
     elif level <= 5:  # within each book, widening locality
-        for b in BOOKS:
-            mem = [
-                (b, i)
-                for i, s in enumerate(per_book[b][4])
-                if not s[2] and _eligible(b, s, include_tutorial)
-            ]
-            _shuffle_members(
-                per_book, mem, seed, level, ("book", b), chap_sigma(mem, level)
-            )
+        for b in books:
+            mem = members(False, (b,))
+            _shuffle_members(per_book, mem, seed, level, ("book", b), chap_sigma(mem, level))
     else:  # across all books
-        mem = [
-            (b, i)
-            for b in BOOKS
-            for i, s in enumerate(per_book[b][4])
-            if not s[2] and _eligible(b, s, include_tutorial)
-        ]
-        _shuffle_members(
-            per_book, mem, seed, level, ("global",), chap_sigma(mem, level)
-        )
+        mem = members(False, books)
+        _shuffle_members(per_book, mem, seed, level, ("global",), chap_sigma(mem, level))
 
     # --- bosses: fixed by default, else shuffled among boss slots in the same scope ---
     if not keep_bosses:
         if level <= 5:
-            for b in BOOKS:
-                bm = [
-                    (b, i)
-                    for i, s in enumerate(per_book[b][4])
-                    if s[2] and _eligible(b, s, include_tutorial)
-                ]
-                _shuffle_members(per_book, bm, seed, level, ("boss", b), None)
+            for b in books:
+                _shuffle_members(per_book, members(True, (b,)), seed, level, ("boss", b), None)
         else:
-            bm = [
-                (b, i)
-                for b in BOOKS
-                for i, s in enumerate(per_book[b][4])
-                if s[2] and _eligible(b, s, include_tutorial)
-            ]
-            _shuffle_members(per_book, bm, seed, level, ("boss", "g"), None)
+            _shuffle_members(per_book, members(True, books), seed, level, ("boss", "g"), None)
     return per_book, orig, name2path
 
 
-def _randomize_enemies(src, stage, seed, level, keep_bosses, include_tutorial=False):
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
-    moved = 0
-    for b in BOOKS:
-        packs, books, pproto, bproto, slots = per_book[b]
-        changed = False
-        for i, s in enumerate(slots):
-            nm = s[7]
-            if nm != orig[(b, i)]:
-                E.repoint_path(bproto, s[3], s[4], nm)  # books/: bare name
-                if level >= 2:
-                    E.repoint_path(
-                        pproto, s[5], s[6], name2path[nm]
-                    )  # packs/: full path
-                changed = True
-                moved += 1
-        if changed:
-            od = stage / "scripts/books"
-            od.mkdir(parents=True, exist_ok=True)
-            open(od / ("Book%d.luc" % b), "wb").write(INV.emit_popcap(books))
-            if level >= 2:
-                od2 = stage / "scripts/packs"
-                od2.mkdir(parents=True, exist_ok=True)
-                open(od2 / ("Book%d.luc" % b), "wb").write(INV.emit_popcap(packs))
-    return moved
-
-
 # ---- power-ratio HP balancing -------------------------------------------------------
-# level -> (exponent on power ratio, min, max factor); clamps cap tutorial-era (~0) powers.
+# level -> (exponent on power ratio, min, max factor)
 _BALANCE = {1: (0.5, 0.5, 2.0), 2: (1.0, 0.34, 3.0), 3: (1.25, 0.25, 4.0)}
 
 
-def _power(b, c, s):
-    """Lex's expected power at slot (book 1-3, chapter 1-10, stage 0-based), floored at 1.0
-    so the near-zero tutorial powers never divide to infinity."""
+def _power(src, b, c, s):
+    """Lex's expected damage multiplier at slot (book, chapter 1-10, stage 0-based). BA1's
+    POWER_TABLE holds his attack-power BONUS in percent, so the multiplier is 1 + P/100; BA2
+    has no measured table, so it uses the per-chapter leveling curve hp_scaling computes."""
+    if b not in _BOOKS["ba1"]:
+        return 1.0 + _ba2_power(src)[(b, c)] / 100.0
     row = POWER_TABLE[b - 1][c - 1]
-    v = row[s] if s < len(row) else (row[-1] if row else 1.0)
-    return max(float(v), 1.0)
+    v = row[s] if s < len(row) else (row[-1] if row else 0.0)
+    return 1.0 + float(v) / 100.0
+
+
+@functools.lru_cache(maxsize=4)
+def _ba2_power(src):
+    from bwakit.mods.hp_scaling import _ba2_power_by_chapter
+
+    return _ba2_power_by_chapter(src)[0]
+
+
+def _moved(src, seed, level, keep_bosses, include_tutorial):
+    """[(name, (book, chapter, stage) it now fights at, (book, chapter, stage) it came
+    from, name that originally sat in its new slot)] for every creature that moved."""
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
+    home = {}
+    for b in per_book:
+        for i, s in enumerate(per_book[b][4]):
+            home[orig[(b, i)]] = (b, s[0], s[1])
+    out, seen = [], set()
+    for b in per_book:
+        for i, s in enumerate(per_book[b][4]):
+            nm = s[7]
+            if nm != orig[(b, i)] and nm not in seen:
+                seen.add(nm)
+                out.append((nm, (b, s[0], s[1]), home[nm], orig[(b, i)]))
+    return out, name2path
 
 
 def _balance_transforms(src, seed, level, keep_bosses, include_tutorial, balance_level):
     """Emit `scale_health` ops that rescale each MOVED creature's HP by the ratio of Lex's
-    power where it now sits vs. where it normally sits, shaped by the chosen difficulty.
-    Uses the same permutation as _randomize_enemies."""
-    if not balance_level or balance_level not in _BALANCE:
+    damage where it now sits vs. where it normally sits, shaped by the chosen difficulty.
+    Uses the same permutation as the roster shuffle."""
+    if balance_level not in _BALANCE:
         return []
     exp, lo, hi = _BALANCE[balance_level]
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
-    # original (book, chapter, stage) of every creature name (chapter=s[0], stage=s[1])
-    orig_pos = {}
-    for b in BOOKS:
-        for i, s in enumerate(per_book[b][4]):
-            orig_pos[orig[(b, i)]] = (b, s[0], s[1])
-    ops, seen = [], set()
-    for b in BOOKS:
-        for i, s in enumerate(per_book[b][4]):
-            nm = s[7]
-            if nm == orig[(b, i)] or nm in seen:
-                continue
-            seen.add(nm)
-            ob, oc, os_ = orig_pos[nm]
-            factor = (_power(b, s[0], s[1]) / _power(ob, oc, os_)) ** exp
-            factor = max(lo, min(hi, factor))
-            if abs(factor - 1.0) < 1e-3:
-                continue
-            rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")
-            ops.append({"file": rel, "op": "scale_health", "factor": round(factor, 4)})
+    moved, name2path = _moved(src, seed, level, keep_bosses, include_tutorial)
+    ops = []
+    for nm, now, came, _ in moved:
+        factor = max(lo, min(hi, (_power(src, *now) / _power(src, *came)) ** exp))
+        if abs(factor - 1.0) < 1e-3:
+            continue
+        rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")
+        ops.append({"file": rel, "op": "scale_health", "factor": round(factor, 4)})
     return ops
 
 
@@ -253,8 +223,8 @@ def _base_mxp(src, name2path):
     out = {}
     for nm, path in name2path.items():
         try:
-            chunk = T.parse_full("%s/scripts/%s.luc" % (src, path))
-        except Exception:
+            chunk = T.parse_full("%s/%s" % (src, _resolve(src, "scripts/%s.luc" % path)))
+        except OSError:
             continue
         p = chunk.protos[1] if len(chunk.protos) > 1 else chunk
         ki = {i for i, (t, v) in enumerate(p.consts) if E._s(v) == "mXP"}
@@ -274,35 +244,22 @@ def _balance_xp_transforms(
     """Emit `set_xp` ops: set each MOVED creature's awarded XP to ~what its new slot normally
     gives, scaled by the power ratio between where it came from and where it now sits (a small
     buff for tougher-than-usual, a small nerf for easier). Same permutation as the shuffle."""
-    if not balance_xp_level or balance_xp_level not in _BALANCE_XP:
+    if balance_xp_level not in _BALANCE_XP:
         return []
     exp, lo, hi = _BALANCE_XP[balance_xp_level]
-    per_book, orig, name2path = _assign(
-        src, seed, int(level), keep_bosses, include_tutorial
-    )
+    moved, name2path = _moved(src, seed, level, keep_bosses, include_tutorial)
     base = _base_mxp(src, name2path)
-    orig_pos = {}
-    for b in BOOKS:
-        for i, s in enumerate(per_book[b][4]):
-            orig_pos[orig[(b, i)]] = (b, s[0], s[1])
-    ops, seen = [], set()
-    for b in BOOKS:
-        for i, s in enumerate(per_book[b][4]):
-            nm = s[7]
-            if nm == orig[(b, i)] or nm in seen:
-                continue
-            seen.add(nm)
-            expected = base.get(orig[(b, i)])  # XP this slot normally awards
-            if not expected:
-                continue
-            ob, oc, os_ = orig_pos[nm]  # nm's intrinsic tier (where it came from)
-            factor = (_power(ob, oc, os_) / _power(b, s[0], s[1])) ** exp
-            factor = max(lo, min(hi, factor))
-            target = max(1, round(expected * factor))
-            if target == base.get(nm):
-                continue
-            rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")
-            ops.append({"file": rel, "op": "set_xp", "value": int(target)})
+    ops = []
+    for nm, now, came, was_here in moved:
+        expected = base.get(was_here)  # XP this slot normally awards
+        if not expected:
+            continue
+        factor = max(lo, min(hi, (_power(src, *came) / _power(src, *now)) ** exp))
+        target = max(1, round(expected * factor))
+        if target == base.get(nm):
+            continue
+        rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")
+        ops.append({"file": rel, "op": "set_xp", "value": int(target)})
     return ops
 
 
@@ -311,7 +268,7 @@ def _balance_xp_transforms(
 
 def _treasure_names(src):
     names = set()
-    for b in BOOKS:
+    for b in _books(src):
         tp = E.treasure_proto(T.parse_full("%s/scripts/packs/Book%d.luc" % (src, b)))
         if tp:
             names.update(p.split("/")[-1] for _, _, p in E.treasure_slots(tp))
@@ -337,19 +294,22 @@ def _resolve(src, relpath):
     return "/".join(real)
 
 
-def _treasure_plan(src, seed):
+def _treasure_plan(src, seed, include_tutorial=False):
     """{boss_script_relpath: (old_treasure, new_treasure)} for bosses whose award changed,
-    shuffled within each book."""
+    shuffled within each book. The tutorial boss keeps its award (1.2's lesson names it)
+    unless the tutorial is in play."""
     tnames = _treasure_names(src)
     plan = {}
-    for b in BOOKS:
+    for b in _books(src):
         pchaps = E.chapter_slots(
             E.chapter_scripts_proto(
                 T.parse_full("%s/scripts/packs/Book%d.luc" % (src, b))
             )
         )
         bosses = []
-        for ch in pchaps:
+        for ci, ch in enumerate(pchaps, start=1):
+            if (b, ci) == _TUTORIAL and not include_tutorial:
+                continue
             rel = _resolve(src, "scripts/%s.luc" % ch[-1][2])  # boss creature script
             bosses.append(
                 (rel, E.boss_treasure(T.parse_full("%s/%s" % (src, rel)), tnames))
@@ -364,42 +324,33 @@ def _treasure_plan(src, seed):
 
 
 def _roster_transforms(src, seed, level, keep_bosses, include_tutorial):
-    """Composable form of the enemy-roster shuffle. Instead of writing whole Book{N}.luc
-    files (which would claim them exclusively and block other Book{N} mods), emit one
-    repoint_roster op per book for books/ (bare AddEnemy names) and, at level>=2, packs/
-    (full preloader paths). Reuses the exact deterministic permutation from _assign, so the
-    composed result is byte-identical to the old file-writing path."""
-    per_book, orig, name2path = _assign(
-        src, seed, int(level), keep_bosses, include_tutorial
-    )
+    """The roster shuffle as composable ops: one repoint_roster per book for books/ (bare
+    AddEnemy names) and one for packs/ (full preload paths, same slots). Each repoint
+    carries the value it replaces, so a moved pc fails the build instead of editing a
+    stranger."""
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
     ops = []
-    for b in BOOKS:
-        packs, books, pproto, bproto, slots = per_book[b]
+    for b in per_book:
+        packs, books, pproto, bproto, slots, _ = per_book[b]
         brep, prep = [], []
         for i, s in enumerate(slots):
             nm = s[7]
             if nm != orig[(b, i)]:
-                brep.append([s[3], s[4], nm])
-                if int(level) >= 2:
-                    prep.append([s[5], s[6], name2path[nm]])
-        if brep:
-            ops.append(
-                {
-                    "op": "repoint_roster",
-                    "file": _resolve(src, "scripts/books/Book%d.luc" % b),
-                    "proto_index": books.protos.index(bproto),
-                    "repoints": brep,
-                }
-            )
-        if prep:
-            ops.append(
-                {
-                    "op": "repoint_roster",
-                    "file": _resolve(src, "scripts/packs/Book%d.luc" % b),
-                    "proto_index": packs.protos.index(pproto),
-                    "repoints": prep,
-                }
-            )
+                brep.append([s[3], s[4], nm, orig[(b, i)]])
+                prep.append([s[5], s[6], name2path[nm], s[8]])
+        for chunk, proto, rel, rep in (
+            (books, bproto, "scripts/books/Book%d.luc" % b, brep),
+            (packs, pproto, "scripts/packs/Book%d.luc" % b, prep),
+        ):
+            if rep:
+                ops.append(
+                    {
+                        "op": "repoint_roster",
+                        "file": _resolve(src, rel),
+                        "proto_index": chunk.protos.index(proto),
+                        "repoints": rep,
+                    }
+                )
     return ops
 
 
@@ -419,106 +370,28 @@ def gen_transforms(
     """Composable transforms (applied in the build's compose pass, so they stack with other
     mods): roster shuffle + optional treasure shuffle + optional HP/XP balancing, all from one
     deterministic permutation."""
+    args = (src, seed, int(level), bool(keep_bosses), bool(include_tutorial))
     ops = []
     if enemies:
-        ops += _roster_transforms(
-            src, seed, int(level), bool(keep_bosses), bool(include_tutorial)
-        )
+        ops += _roster_transforms(*args)
     if treasures:
+        if _books(src) != _BOOKS["ba1"]:
+            raise ValueError(
+                "the treasure shuffle is BA1 only: BA2's treasure screen needs a companion "
+                "among the picks, and shuffled awards could leave you without one"
+            )
         ops += [
             {"op": "repoint_global", "file": rel, "from": old, "to": new}
-            for rel, (old, new) in sorted(_treasure_plan(src, seed).items())
+            for rel, (old, new) in sorted(_treasure_plan(src, seed, include_tutorial).items())
         ]
-    if balance_hp:
-        ops += _balance_transforms(
-            src,
-            seed,
-            int(level),
-            bool(keep_bosses),
-            bool(include_tutorial),
-            int(balance_hp),
-        )
-    if balance_xp:
-        ops += _balance_xp_transforms(
-            src,
-            seed,
-            int(level),
-            bool(keep_bosses),
-            bool(include_tutorial),
-            int(balance_xp),
-        )
+    if enemies and balance_hp:
+        ops += _balance_transforms(*args, int(balance_hp))
+    if enemies and balance_xp:
+        ops += _balance_xp_transforms(*args, int(balance_xp))
     return ops
 
 
-# ---- entry points -------------------------------------------------------------------
-
-
-def build(
-    src,
-    base_pak,
-    out_pak,
-    *,
-    seed=0,
-    enemies=True,
-    level=2,
-    keep_bosses=True,
-    include_tutorial=False,
-    keep_stage=False,
-    **_,
-):
-    """The enemy roster, treasure shuffle, and HP balancing are ALL delivered as composable
-    transforms now (see gen_transforms / _roster_transforms), so they stack with code-inject
-    mods that touch the same Book{N}.luc (e.g. disable_dialog, enable_scramble). This builder
-    therefore writes no files of its own -- it produces a pass-through pak so the client's
-    stage_builder harvest claims nothing exclusively. The CLI applies the transforms itself
-    (see cli). Kept as a 'builder' purely so the build calls gen_transforms for it."""
-    stage = pathlib.Path(str(out_pak) + ".stage")
-    shutil.rmtree(stage, ignore_errors=True)
-    stage.mkdir(parents=True, exist_ok=True)
-    summary = {
-        "seed": seed,
-        "level": int(level),
-        "enemies": bool(enemies),
-        "keep_bosses": bool(keep_bosses),
-        "include_tutorial": bool(include_tutorial),
-        "composable": True,
-    }
-    summary["subbed"] = R.repack(base_pak, str(stage), out_pak)[1]
-    if not keep_stage:
-        shutil.rmtree(stage, ignore_errors=True)
-    return summary
-
-
-def _apply_transforms_to_stage(src, stage, ops):
-    """Apply repoint_global / scale_health ops to scripts, emitting them into `stage`.
-    Ops are grouped by file so a creature that is both rescaled and treasure-repointed
-    lands on a single chunk; each file is read from the stage if a prior pass wrote it."""
-    from collections import OrderedDict
-    from bwakit.bytecode.edit import scale_loadks
-
-    by_file = OrderedDict()
-    for op in ops:
-        by_file.setdefault(op["file"], []).append(op)
-    for rel, fops in by_file.items():
-        spath = stage / rel
-        chunk = T.parse_full(str(spath) if spath.exists() else "%s/%s" % (src, rel))
-        for op in fops:
-            if op["op"] == "repoint_global":
-                E.repoint_global(chunk, op["from"], op["to"])
-            elif op["op"] == "scale_health":
-                p = chunk.protos[1]
-                if (p.code[2] & 0x3F) == 1:
-                    scale_loadks(p, [2], op["factor"])
-            elif op["op"] == "repoint_roster":
-                p = chunk.protos[op["proto_index"]]
-                for pc, kidx, val in op["repoints"]:
-                    E.repoint_path(p, pc, kidx, val)
-            elif op["op"] == "set_xp":
-                from bwakit.bytecode.edit import set_xp
-
-                set_xp(chunk.protos[1], op["value"])
-        spath.parent.mkdir(parents=True, exist_ok=True)
-        open(spath, "wb").write(INV.emit_popcap(chunk))
+# ---- entry point --------------------------------------------------------------------
 
 
 def cli(args):
@@ -550,7 +423,7 @@ def cli(args):
     ap.add_argument(
         "--randomize-bosses",
         action="store_true",
-        help="also shuffle each chapter's boss slot (riskier)",
+        help="also shuffle each chapter's boss slot (cutscene bosses stay put)",
     )
     ap.add_argument(
         "--balance-hp",
@@ -567,8 +440,8 @@ def cli(args):
         help="rescale moved-enemy XP toward the slot's expected value: 0=off,1=gentle,2=match,3=harsh",
     )
     a = ap.parse_args(args)
-    # The roster shuffle is now composable too, so apply EVERYTHING (roster + treasures +
-    # balance) as transforms in one pass. build() no longer writes files itself.
+    from modkit.build import build_ops
+
     ops = gen_transforms(
         a.src,
         seed=a.seed,
@@ -580,20 +453,5 @@ def cli(args):
         include_tutorial=a.include_tutorial,
         enemies=not a.no_enemies,
     )
-    stage = pathlib.Path(a.out + ".stage")
-    shutil.rmtree(stage, ignore_errors=True)
-    _apply_transforms_to_stage(a.src, stage, ops)
-    res = {
-        "seed": a.seed,
-        "level": a.level,
-        "enemies": not a.no_enemies,
-        "keep_bosses": not a.randomize_bosses,
-        "include_tutorial": a.include_tutorial,
-        "treasures": a.treasures,
-        "balance_hp": a.balance_hp,
-        "balance_xp": a.balance_xp,
-        "transforms": len(ops),
-    }
-    res["subbed"] = R.repack(a.base, str(stage), a.out)[1]
-    shutil.rmtree(stage, ignore_errors=True)
-    print(res)
+    r = build_ops(a.base, a.src, ops, a.out, owner="randomizer")
+    print({"seed": a.seed, "level": a.level, "transforms": len(ops), "files": len(r["files"]), "out": a.out})

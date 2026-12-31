@@ -1,14 +1,8 @@
 """Rewrite enemy (or any) dialog by swapping text constants in a .luc -- no recompile.
 
-Dialog scripts are linear call-sequences (SetInitialIntroText / AddIntroText / AddAttackText /
-AddDeathText, ...), so the safe, lossless edit is to replace the *string constants* in place and
-re-emit the bytecode untouched -- byte-identical except for the strings you change. This sidesteps
-the decompile->recompile round-trip, which isn't byte-reversible on larger scripts and can silently
-corrupt control flow. Only constant values change (never count/order), so every instruction still
-points at the right slot.
-
-Adding/removing lines can't be a constant swap: write new .lua + `bwa compile NEW.lua --ref ORIG.luc`
-(recompile is only safe on branch-free scripts; dialog.is_linear() confirms). See cli() for usage.
+The string constants are replaced in place, so the rest of the script stays byte for byte the
+same. Only the text of a line can change this way. To add or remove lines, decompile the script
+(`bwa decompile`), edit it and compile it again.
 """
 
 import os
@@ -17,16 +11,10 @@ import shutil
 import argparse
 import pathlib
 
-from bwakit.bytecode import luc_transcode as T, luc_inverse_transcode as INV
+from bwakit.bytecode import luc_file as T
 from bwakit import popcap_pak_repack as R
 
-LOADK = 1  # PopCap opcode for LOADK (0-15 match stock); Bx = (ins >> 6) & 0x3FFFF
-_CONTROL_FLOW = {
-    22,
-    30,
-    31,
-    32,
-}  # JMP / FORLOOP / TFORLOOP / generic-for entry -> presence means branches
+LOADK = 1  # Bx = (ins >> 6) & 0x3FFFF
 
 
 def _walk(proto, path="main"):
@@ -84,20 +72,12 @@ def replace_dialog_text(luc, replacements, out_path=None):
             else:
                 new_consts.append((typ, val))
         p.consts = new_consts
-    data = INV.emit_popcap(chunk)
+    data = T.emit_popcap(chunk)
     if out_path:
         pathlib.Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "wb") as f:
             f.write(data)
     return data, n
-
-
-def is_linear(luc):
-    """True if the script contains no control-flow ops (JMP/FORLOOP/TFORLOOP/for-in). Dialog
-    files are linear, which is what makes recompiling them safe; use this to confirm a file
-    you produced with `bwa compile` carries no branches before shipping it."""
-    chunk = _chunk(luc)
-    return not any((w & 0x3F) in _CONTROL_FLOW for _, p in _walk(chunk) for w in p.code)
 
 
 def build(src, base_pak, out_pak, edits, keep_stage=False):

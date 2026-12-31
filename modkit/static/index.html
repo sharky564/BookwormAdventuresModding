@@ -101,13 +101,13 @@ const PREVIEW_MODS = [
    description:"Every rack always spells MISUNDERSTANDING, in every chapter. Pair with skip_intro_tutorial."},
   {id:"randomizer",name:"Randomizer (enemies + treasures)",kind:"builder",apply_order:60,
    requires:[],conflicts:[],
-   compat_note:"Rewrites the chapter rosters in packs/Book*.luc. enemy_resistance and enemy_hp_scaling stack fine.",
+   compat_note:"Composes with the other mods. enemy_hp_scaling scales each enemy by its home slot, not the slot the shuffle moves it to.",
    description:"Shuffles which enemies appear and which treasures are awarded, from a seed. Bosses keep their slots; same seed = same game.",
    param_spec:[{key:"seed",type:"text",label:"Seed",default:"1",help:"Any text or number. Share a seed to share the exact same game."},
                {key:"level",type:"int",label:"Shuffle amount (0-10)",default:3,help:"0=none, 1=within chapter, 2-5=within book (2 stays near, 5=fully random within book), 6-10=across books (10=fully random). Higher=more random; lower keeps local difficulty."},
                {key:"enemies",type:"bool",label:"Randomize enemy order",default:true},
                {key:"treasures",type:"bool",label:"Randomize treasure awards",default:false},
-               {key:"keep_bosses",type:"bool",label:"Keep bosses in their slots",default:false,help:"Off = also shuffle bosses (riskier)."},
+               {key:"keep_bosses",type:"bool",label:"Keep bosses in their slots",default:true,help:"Off = also shuffle bosses (bosses with cutscenes always stay put)."},
                {key:"include_tutorial",type:"bool",label:"Include chapter 1.1 (tutorial)",default:false,help:"Use with enable_gems/potions/scramble + skip_intro_tutorial."},
                {key:"balance_hp",type:"int",label:"Balance moved-enemy HP (0-3)",default:0,help:"0=off,1=gentle,2=match,3=harsh. Rescales a moved enemy\u2019s HP toward its new slot\u2019s difficulty."},
                {key:"balance_xp",type:"int",label:"Balance moved-enemy XP (0-3)",default:0,help:"0=off,1=gentle,2=match,3=harsh. Sets a moved enemy\u2019s XP toward what the slot normally gives, +small buff for tougher / nerf for easier."}]},
@@ -161,7 +161,6 @@ async function refreshPlan(){
 function mainView(status){
   const app=document.getElementById("app"); app.innerHTML="";
   if(PREVIEW) app.append(el("div","banner preview","<b>Preview mode.</b> Start the local server with <code>python -m modkit.webui</code> to build for real."));
-  if(status && status.luac===false) app.append(el("div","banner warn","<b>luac not found.</b> Code-inject mods need it; set <code>BWA_LUAC</code> (file-replace &amp; builder mods still work)."));
 
   const grid=el("div","grid");
   // mods column
@@ -232,7 +231,6 @@ function mainView(status){
 
 function setupView(status){
   const app=document.getElementById("app"); app.innerHTML="";
-  if(status && status.luac===false) app.append(el("div","banner warn","<b>luac not found.</b> Set <code>BWA_LUAC</code> for code-inject mods."));
   const card=el("div","card setup");
   card.append(el("h2",null,"Set up"));
   const body=el("div","body");
@@ -303,12 +301,22 @@ function renderInstall(s){
 }
 
 async function loadStatus(){
+  // Preview only when the page was opened as a file; a server error is shown, not mistaken
+  // for "no server" (which used to leave the page stuck in preview mode).
+  PREVIEW = location.protocol === "file:";
   let s=null;
-  try{ s=await api("/api/status"); }
-  catch{ PREVIEW=true; }                       // no server (opened as a file) -> preview
-  if(!MODS.length){
-    try{ MODS=(await api("/api/mods")).mods; }
-    catch{ MODS=PREVIEW_MODS; PREVIEW=true; if(!SELECTED.size){SELECTED=new Set(["dictionary_swap","enemy_hp_scaling"]);} }
+  if(PREVIEW){
+    MODS=PREVIEW_MODS; if(!SELECTED.size){SELECTED=new Set(["dictionary_swap","enemy_hp_scaling"]);}
+  } else {
+    try{ s=await api("/api/status"); if(!MODS.length) MODS=(await api("/api/mods")).mods; }
+    catch(e){
+      const app=document.getElementById("app");
+      app.innerHTML="";
+      const b=el("div","banner warn","<b>The Mod Builder server reported an error.</b> ");
+      const retry=el("button","btn","Retry"); retry.onclick=loadStatus;
+      b.append(document.createTextNode(e.message+" "), retry); app.append(b);
+      return;
+    }
   }
   renderInstall(s);
   if(PREVIEW || (s && s.configured)) mainView(s); else setupView(s);

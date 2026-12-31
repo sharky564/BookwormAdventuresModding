@@ -1,1 +1,1 @@
-"""PopCap 0x56 Lua 5.1 bytecode toolchain: transcode, disassemble, splice, fix."""
+"""Edit compiled PopCap Lua in place: read and write .luc files, disassemble, patch."""

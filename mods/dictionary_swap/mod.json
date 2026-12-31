@@ -12,10 +12,6 @@
   "requires": [],
   "conflicts": [],
   "builder": "bwakit.mods.dict_swap",
-  "params": {
-    "wordlist": "",
-    "gate": true
-  },
   "param_spec": [
     {
       "key": "wordlist",

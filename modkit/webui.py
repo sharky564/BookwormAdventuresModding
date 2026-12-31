@@ -26,6 +26,9 @@ from modkit import core  # noqa: E402
 from modkit import debuglog  # noqa: E402
 
 JOBS = {}  # job id -> {state, log, result, error}
+# Host values this server answers to; anything else (another site's page, a DNS-rebound
+# name) is refused, since the API can delete and overwrite folders. Set in serve().
+ALLOWED_HOSTS = set()
 
 
 def static_dir():
@@ -55,6 +58,36 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quiet
         pass
 
+    def _trusted(self, post):
+        """Only this page may call the API: the Host must be ours, an Origin (sent by
+        browsers on cross-site requests) must be ours too, and a POST must be JSON, which a
+        page elsewhere can't send here without a CORS preflight this server never grants."""
+        if ALLOWED_HOSTS and self.headers.get("Host", "") not in ALLOWED_HOSTS:
+            return False
+        origin = self.headers.get("Origin")
+        if origin and ALLOWED_HOSTS and urlparse(origin).netloc not in ALLOWED_HOSTS:
+            return False
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        return not post or ctype == "application/json"
+
+    def do_GET(self):
+        if not self._trusted(post=False):
+            return self._json(403, {"error": "forbidden"})
+        try:
+            self._get()
+        except Exception as e:  # noqa: BLE001 - answer the page instead of dropping it
+            debuglog.record("web GET %s failed" % self.path)
+            self._json(500, {"error": str(e)})
+
+    def do_POST(self):
+        if not self._trusted(post=True):
+            return self._json(403, {"error": "forbidden"})
+        try:
+            self._post()
+        except Exception as e:  # noqa: BLE001
+            debuglog.record("web POST %s failed" % self.path)
+            self._json(500, {"error": str(e)})
+
     def _json(self, code, obj):
         body = json.dumps(obj).encode()
         self.send_response(code)
@@ -71,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     # ------------------------------------------------------------------ GET
-    def do_GET(self):
+    def _get(self):
         u = urlparse(self.path)
         p = u.path
         if p in ("/", "/index.html"):
@@ -92,10 +125,9 @@ class Handler(BaseHTTPRequestHandler):
                         "exe": st.get("exe"),
                         "template_sha256": st["template_sha256"],
                         "installed": st["installed"],
-                        "luac": bool(core.luac()),
                     },
                 )
-            return self._json(200, {"configured": False, "luac": bool(core.luac())})
+            return self._json(200, {"configured": False})
         if p == "/api/mods":
             game = core.current_title()  # None until an install is configured
             mods = [
@@ -129,13 +161,13 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found"})
 
     # ------------------------------------------------------------------ POST
-    def do_POST(self):
+    def _post(self):
         p = urlparse(self.path).path
         n = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
-        except Exception:
-            body = {}
+        except ValueError:
+            return self._json(400, {"error": "request body is not JSON"})
         if p == "/api/init":
             jid = _start_job(
                 lambda log: core.init_install(
@@ -171,6 +203,7 @@ class Handler(BaseHTTPRequestHandler):
 def serve(host="127.0.0.1", port=8765, open_browser=True):
     debuglog.install("web UI")
     url = "http://%s:%d/" % (host, port)
+    ALLOWED_HOSTS.update({"%s:%d" % (host, port), "localhost:%d" % port})
     try:
         srv = ThreadingHTTPServer((host, port), Handler)
     except OSError:

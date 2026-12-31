@@ -1,27 +1,18 @@
 {
   "id": "randomizer",
   "name": "Randomizer (enemies + treasures)",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "games": [
-    "ba1"
+    "ba1",
+    "ba2"
   ],
-  "description": "Reorders the enemies you fight, and optionally shuffles which treasure each boss drops, from a seed. `level` sets how far enemies travel (0-10): 0 = none, 1 = within each chapter, 2-5 = within each book (5 = fully random within it), 6-10 = across all books (10 = fully random everywhere). Cross-book shuffles (6-10) are riskier -- see the note. Bosses keep their slots, the Book 1 tutorial is left untouched, and the same seed always produces the same game.",
+  "description": "Reorders the enemies you fight, and optionally shuffles which treasure each boss drops, from a seed. `level` sets how far enemies travel (0-10): 0 = none, 1 = within each chapter, 2-5 = within each book (5 = fully random within it), 6-10 = across all books (10 = fully random everywhere). Cross-book shuffles (6-10) are riskier -- see the note. Bosses keep their slots by default (bosses that own a cutscene, and the multi-phase fights -- Hydra, Sphinx and Codex in BA1; Caterpillar, Monkey King, Dance Battle and The Machine in BA2 --, never move), BA1's Book 1 tutorial and BA2's Stuffy prologue are left untouched, and the same seed always produces the same game. An enemy that leaves its home chapter may fight without its own sounds.",
   "author": "you",
   "apply_order": 60,
   "requires": [],
   "conflicts": [],
-  "compat_note": "If the game crashes mid-play, it's almost always the shuffle reaching too far. Cross-book levels (6-10) can place an enemy whose art/scripts aren't loaded outside its home book, and shuffling bosses (keep_bosses off) can break a boss fight -- both show up as an engine crash, often at the first boss. If that happens, drop level to 5 or lower and keep bosses in place.",
+  "compat_note": "Composes with the other mods. enemy_hp_scaling scales each enemy by its home slot, not the slot the shuffle moves it to. Cross-book levels (6-10) can still meet art a creature only loads in its home book -- playtest those seeds.",
   "builder": "bwakit.mods.randomizer",
-  "params": {
-    "seed": "1",
-    "level": 3,
-    "enemies": true,
-    "treasures": false,
-    "keep_bosses": false,
-    "include_tutorial": false,
-    "balance_hp": 0,
-    "balance_xp": 0
-  },
   "param_spec": [
     {
       "key": "seed",
@@ -35,7 +26,9 @@
       "type": "int",
       "label": "Shuffle amount (0-10)",
       "default": 3,
-      "help": "0=none, 1=within chapter, 2-5=within book (2 stays near, 5=fully random within book), 6-10=across books (10=fully random everywhere). Higher=more random; lower keeps local difficulty."
+      "help": "0=none, 1=within chapter, 2-5=within book (2 stays near, 5=fully random within book), 6-10=across books (10=fully random everywhere). Higher=more random; lower keeps local difficulty.",
+      "min": 0,
+      "max": 10
     },
     {
       "key": "enemies",
@@ -47,35 +40,40 @@
       "key": "treasures",
       "type": "bool",
       "label": "Randomize treasure awards",
-      "default": false
+      "default": false,
+      "help": "BA1 only."
     },
     {
       "key": "keep_bosses",
       "type": "bool",
       "label": "Keep bosses in their slots",
       "default": true,
-      "help": "Off = also shuffle bosses (riskier)."
+      "help": "Off = also shuffle bosses (the ones with cutscenes always stay put)."
     },
     {
       "key": "include_tutorial",
       "type": "bool",
       "label": "Include chapter 1.1 (tutorial)",
       "default": false,
-      "help": "Use with enable_gems/potions/scramble + skip_intro_tutorial."
+      "help": "Use with enable_gems/potions/scramble + skip_intro_tutorial. BA1 only."
     },
     {
       "key": "balance_hp",
       "type": "int",
       "label": "Balance moved-enemy HP (0-3)",
       "default": 0,
-      "help": "0=off,1=gentle,2=match,3=harsh. Rescales a moved enemy's HP toward the difficulty of its new slot."
+      "help": "0=off,1=gentle,2=match,3=harsh. Rescales a moved enemy's HP toward the difficulty of its new slot.",
+      "min": 0,
+      "max": 3
     },
     {
       "key": "balance_xp",
       "type": "int",
       "label": "Balance moved-enemy XP (0-3)",
       "default": 0,
-      "help": "0=off,1=gentle,2=match,3=harsh. Sets a moved enemy's XP toward what the slot normally gives, with a small buff for tougher-than-usual / nerf for easier."
+      "help": "0=off,1=gentle,2=match,3=harsh. Sets a moved enemy's XP toward what the slot normally gives, with a small buff for tougher-than-usual / nerf for easier.",
+      "min": 0,
+      "max": 3
     }
   ]
 }

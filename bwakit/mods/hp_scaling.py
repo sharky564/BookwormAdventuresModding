@@ -1,29 +1,22 @@
-"""Late-game enemy-HP scaling (the shipped v3 mod), captured as a reproducible builder.
+"""Late-game enemy-HP scaling (the shipped v3 mod), as composable scale_health ops.
 
 Scales only the EXCESS attack-power above the end of Book 1, so Book 1 stays fully
 vanilla and Books 2-3 ramp up:
 
     HP_new = round(HP_base * (1 + max(0, power - P0) / 100) ** d)
 
-with P0 = 118.6 (Lex's attack-power % at the end of Book 1) and d = 0.6. Per-enemy HP
-lives in the Init SetHealth load (proto main.1, pc 2). The two multi-phase survival
-bosses set each phase's HP inline in their head-transition protos, so Sphinx (2.4) and
-Codex (3.10) get *every* SetHealth load repointed, not just Init -- otherwise only the
-first phase scales.
-
-Every edit appends a fresh constant and repoints the LOADK to it; shared constants are
-never overwritten. P0 and d are the tuning dials.
+with P0 = 118.6 (Lex's attack-power % at the end of Book 1) and d = 0.6. scale_health finds
+every health site by content (the Init's base-class Init(hp) argument; the multi-phase Sphinx
+(2.4) and Codex (3.10) also re-arm each head with SetHealth(n, n) and report BestiaryGetHealth),
+so every phase scales, not just the first. P0 and d are the tuning dials.
 """
 
 import os
 import re
-import shutil
 import argparse
 import pathlib
 
-from bwakit.bytecode import luc_transcode as T, luc_inverse_transcode as INV
-from bwakit.bytecode.edit import scale_loadks
-from bwakit import popcap_pak_repack as R
+from bwakit.bytecode import luc_file as T
 from bwakit.game.power_table import POWER_TABLE
 
 NAME_FIX = {"PharoahofOld": "PharoahOfOld"}  # roster spelling -> actual filename
@@ -36,19 +29,6 @@ ROSTERS = (
     / "enemy_rosters.txt"
 )
 
-# exact SetHealth load sites per multi-phase boss: proto path -> [pc, ...]
-SPHINX_SITES = [
-    ("main.1", [2]),
-    ("main.11", [177, 178, 218, 219, 259, 260, 300, 301]),
-    ("main.9", [164, 165]),
-    ("main.10", [0]),
-]
-CODEX_SITES = [
-    ("main.1", [2]),
-    ("main.11", [60, 61, 194, 195, 379, 380, 588, 589]),
-    ("main.10", [264, 265]),
-    ("main.12", [2, 5]),
-]
 SPHINX_POWER, CODEX_POWER = 159.3, 381.7
 
 
@@ -69,17 +49,6 @@ def _rosters():
         if me and cb >= 0 and names[cb]:
             names[cb][-1].append(me.group(1))
     return names
-
-
-def _proto(chunk, path):
-    """Navigate a 'main.N.M' proto path."""
-    cur = chunk
-    for s in path.split(".")[1:]:
-        cur = cur.protos[int(s)]
-    return cur
-
-
-# constant-repoint helpers now live in bwakit.bytecode.edit (scale_loadks), shared with enemy_swap
 
 
 # ---- BA2 (Volume 2) support -------------------------------------------------
@@ -204,15 +173,12 @@ def _ba2_creature_hp_xp(src, bnum, name):
     """(hp, mXP) for a creature, or (None, None) if not found."""
     from bwakit.game import encounters as _E
 
-    f = os.path.join(src, "scripts", "creatures", f"Book{bnum}", f"{name}.luc")
-    if not os.path.exists(f):
+    f = _creature(src, bnum, name)
+    if f is None:
         return None, None
     chunk = T.parse_full(f)
     p = chunk.protos[1] if len(chunk.protos) > 1 else chunk
-    hp = None
-    if len(p.code) > 2 and (p.code[2] & 0x3F) == 1:
-        v = p.consts[(p.code[2] >> 6) & 0x3FFFF][1]
-        hp = int(v) if isinstance(v, (int, float)) else None
+    hp = _base_hp(chunk)
     mxp = None
     ki = [i for i, (t, v) in enumerate(p.consts) if _E._s(v) == "mXP"]
     for w in p.code:
@@ -245,130 +211,77 @@ def _ba2_power_by_chapter(src):
     return power, rosters
 
 
-def _build_ba2(src, base_pak, out_pak, stage, p0, d, keep_stage):
+def _creature(src, bnum, name):
+    """Path of creatures/Book{bnum}/{name}.luc, matched case-insensitively, or None."""
+    d = os.path.join(src, "scripts", "creatures", f"Book{bnum}")
+    want = f"{NAME_FIX.get(name, name)}.luc".lower()
+    hits = [f for f in os.listdir(d) if f.lower() == want] if os.path.isdir(d) else []
+    return os.path.join(d, hits[0]) if hits else None
+
+
+def _base_hp(chunk):
+    from modkit.transform import hp_sites
+
+    p, pcs = hp_sites(chunk)[0]
+    v = p.consts[(p.code[pcs[0]] >> 6) & 0x3FFFF][1]
+    return int(v) if isinstance(v, (int, float)) else None
+
+
+def _op(src, path, factor):
+    """A scale_health op, or None when no site's HP would change."""
+    base = _base_hp(T.parse_full(path))
+    if base is None or max(1, round(base * factor)) == base:
+        return None
+    rel = os.path.relpath(path, src).replace(os.sep, "/")
+    return {"file": rel, "op": "scale_health", "factor": factor}
+
+
+def _ba2_ops(src, p0, d):
     power, rosters = _ba2_power_by_chapter(src)
     if p0 is None:
         p0 = max((pw for (b, c), pw in power.items() if b == 4), default=0.0)
-    fac = lambda pw: (1 + max(0.0, pw - p0) / 100.0) ** d
-    res, scaled = {}, 0
+    ops = []
     for (b, c), nms in rosters.items():
-        pw = power[(b, c)]
+        f = (1 + max(0.0, power[(b, c)] - p0) / 100.0) ** d
         for nm in nms:
-            f = os.path.join(src, "scripts", "creatures", f"Book{b}", f"{nm}.luc")
-            if not os.path.exists(f):
-                res["MISSING"] = res.get("MISSING", 0) + 1
-                continue
-            chunk = T.parse_full(f)
-            p = chunk.protos[1]
-            if (p.code[2] & 0x3F) != 1:
-                res["NO_PC2"] = res.get("NO_PC2", 0) + 1
-                continue
-            base = float(p.consts[(p.code[2] >> 6) & 0x3FFFF][1])
-            if max(1, round(base * fac(pw))) == base:
-                res["UNCHANGED"] = res.get("UNCHANGED", 0) + 1
-                continue
-            scale_loadks(p, [2], fac(pw))
-            od = stage / f"scripts/creatures/Book{b}"
-            od.mkdir(parents=True, exist_ok=True)
-            open(od / f"{nm}.luc", "wb").write(INV.emit_popcap(chunk))
-            scaled += 1
-            res["OK"] = res.get("OK", 0) + 1
-    subbed = R.repack(base_pak, str(stage), out_pak)[1]
-    if not keep_stage:
-        shutil.rmtree(stage, ignore_errors=True)
-    return {
-        "scaled": scaled,
-        "status": res,
-        "p0": round(p0, 2),
-        "d": d,
-        "game": "ba2",
-        "subbed": subbed,
-        "out": str(out_pak),
-    }
+            path = _creature(src, b, nm)
+            if path is None:
+                raise FileNotFoundError(f"Book {b} chapter {c} fights {nm}, but there is no creature script for it")
+            op = _op(src, path, f)
+            if op:
+                ops.append(op)
+    return ops
 
 
-def build(src, base_pak, out_pak, *, p0=None, d=0.6, game="ba1", keep_stage=False):
-    """Build the scaled pak.
-
-    src       extracted pak root (must contain scripts/creatures/Book*/)
-    base_pak  clean main.pak to repack onto
-    out_pak   output pak path
-    p0, d     scaling dials (defaults reproduce the shipped v3)
-    """
-    creatures = os.path.join(src, "scripts", "creatures")
-    stage = pathlib.Path(str(out_pak) + ".stage")
-    shutil.rmtree(stage, ignore_errors=True)
+def gen_transforms(src, *, p0=None, d=0.6, game="ba1", **_):
+    """scale_health ops for every creature whose HP changes. p0, d: the scaling dials
+    (defaults reproduce the shipped v3)."""
     if game == "ba2":
-        return _build_ba2(src, base_pak, out_pak, stage, p0, d, keep_stage)
-    if p0 is None:
-        p0 = 118.6
-    fac = lambda power: (1 + max(0.0, power - p0) / 100.0) ** d
+        return _ba2_ops(src, p0, float(d))
+    p0 = 118.6 if p0 is None else float(p0)
+    fac = lambda power: (1 + max(0.0, power - p0) / 100.0) ** float(d)
     names = _rosters()
-
-    def write(b, chunk, fn):
-        od = stage / f"scripts/creatures/Book{b + 1}"
-        od.mkdir(parents=True, exist_ok=True)
-        open(od / f"{fn}.luc", "wb").write(INV.emit_popcap(chunk))
-
-    def scale_generic(b, name, power):
-        fn = NAME_FIX.get(name, name)
-        path = os.path.join(creatures, f"Book{b + 1}", f"{fn}.luc")
-        if not os.path.exists(path):
-            return "MISSING"
-        chunk = T.parse_full(path)
-        p = chunk.protos[1]
-        w = p.code[2]
-        if (w & 0x3F) != 1:
-            return "NO_PC2"
-        bx = (w >> 6) & 0x3FFFF
-        k = p.consts[bx]
-        base = float(k[1])
-        new = max(1, round(base * fac(power)))
-        if new == base:
-            return "UNCHANGED"
-        scale_loadks(p, [2], fac(power))
-        write(b, chunk, fn)
-        return "OK"
-
-    def fix_boss(b, fn, power, sites):
-        f = fac(power)
-        chunk = T.parse_full(os.path.join(creatures, f"Book{b + 1}", f"{fn}.luc"))
-        for pp, pcs in sites:
-            scale_loadks(_proto(chunk, pp), pcs, f)
-        write(b, chunk, fn)
-        return f
-
-    res, scaled = {}, 0
+    ops = []
     for b in range(3):
         for c in range(len(POWER_TABLE[b])):
             if (b, c) in SKIP_CH:
                 continue
             slots = [0] if (b, c) in SPECIAL else range(len(POWER_TABLE[b][c]))
+            row = names[b][c] if c < len(names[b]) else []
             for e in slots:
-                row = names[b][c] if c < len(names[b]) else []
                 nm = row[e] if e < len(row) else None
                 if not nm:
                     continue
-                st = scale_generic(b, nm, POWER_TABLE[b][c][e])
-                res[st] = res.get(st, 0) + 1
-                if st == "OK":
-                    scaled += 1
-
-    sf = fix_boss(1, "SphinxPuzzle", SPHINX_POWER, SPHINX_SITES)
-    cf = fix_boss(2, "Codex", CODEX_POWER, CODEX_SITES)
-    subbed = R.repack(base_pak, str(stage), out_pak)[1]
-    if not keep_stage:
-        shutil.rmtree(stage, ignore_errors=True)
-    return {
-        "scaled": scaled,
-        "status": res,
-        "p0": p0,
-        "d": d,
-        "sphinx_factor": round(sf, 4),
-        "codex_factor": round(cf, 4),
-        "subbed": subbed,
-        "out": str(out_pak),
-    }
+                path = _creature(src, b + 1, nm)
+                if path is None:
+                    raise FileNotFoundError(f"no creature script for {nm} (Book {b + 1})")
+                op = _op(src, path, fac(POWER_TABLE[b][c][e]))
+                if op:
+                    ops.append(op)
+    for b, nm, power in ((2, "SphinxPuzzle", SPHINX_POWER), (3, "Codex", CODEX_POWER)):
+        rel = os.path.relpath(_creature(src, b, nm), src).replace(os.sep, "/")
+        ops.append({"file": rel, "op": "scale_health", "factor": fac(power)})
+    return ops
 
 
 def cli(args):
@@ -381,9 +294,14 @@ def cli(args):
     ap.add_argument(
         "--p0",
         type=float,
-        default=118.6,
-        help="power threshold below which HP is untouched",
+        default=None,
+        help="power threshold below which HP is untouched (BA1 118.6; BA2 end of Book 4)",
     )
     ap.add_argument("--d", type=float, default=0.6, help="scaling exponent (steepness)")
+    ap.add_argument("--game", choices=("ba1", "ba2"), default="ba1")
     a = ap.parse_args(args)
-    print(build(a.src, a.base, a.out, p0=a.p0, d=a.d))
+    from modkit.build import build_ops
+
+    ops = gen_transforms(a.src, p0=a.p0, d=a.d, game=a.game)
+    build_ops(a.base, a.src, ops, a.out, game=a.game, owner="hp-scaling")
+    print({"scaled": len(ops), "out": a.out})

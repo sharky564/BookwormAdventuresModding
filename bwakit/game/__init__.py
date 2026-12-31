@@ -1,1 +1,1 @@
-"""BWA game-domain knowledge: dictionary, data tables, save format, assets, RNG."""
+"""What the kit knows about the games: rosters, creatures, dictionary, data tables, saves."""

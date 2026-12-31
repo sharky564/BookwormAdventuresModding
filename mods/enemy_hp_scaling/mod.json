@@ -12,15 +12,12 @@
   "requires": [],
   "conflicts": [],
   "builder": "bwakit.mods.hp_scaling",
-  "params": {
-    "d": 0.6
-  },
   "param_spec": [
     {
       "key": "d",
       "type": "float",
       "label": "Scaling exponent (d)",
-      "default": "0.6",
+      "default": 0.6,
       "help": "Higher = harsher late-game HP. Ships at 0.6; BA2's leveling-only curve is gentle, so try ~1.2 for BA1-like intensity."
     }
   ]

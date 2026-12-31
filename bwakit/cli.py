@@ -3,28 +3,18 @@
   bwa unpack <pak> <outdir>                 extract a .pak
   bwa repack <orig> <moddir> <out>          repack a moddir onto a base pak
   bwa mod <name> [opts...]                  run one mod builder (see bwakit.mods.<name>)
-  bwa build --base B -o OUT MOD [MOD...]     apply several mods in sequence (compose)
-  bwa decompile <pak|dir|.luc> -o OUT       decompile PopCap Lua to clean Lua 5.1 source
-  bwa compile <.lua|dir> -o OUT             compile clean Lua 5.1 source back to PopCap .luc
+  bwa build --base B --src S -o OUT MOD...  compose catalog mods (mods/<id>) in one pass
+  bwa decompile <pak|dir|.luc> -o OUT       PopCap Lua bytecode to source (docs/POPLUA.md)
+  bwa compile <dir|.lua> -o OUT             source back to bytecode
+  bwa save show|dump|diff|set|export|import read and edit save files (bwa save -h)
 
-A build MOD spec is `name[:k=v,k=v]`, e.g.  hp-scaling:src=pak_out  dict-swap:wordlist=words.txt
-Each mod's output becomes the next mod's base, so the final pak has all of them layered.
+A build MOD spec is `id[:k=v,k=v]`, e.g.  randomizer:seed=42,level=3  dictionary_swap:wordlist=w.txt
+(options are the mod's param_spec keys; `bwa-mod mods` lists them). The mods compose exactly as
+the Mod Builder composes them: one stage, checked, one repack.
 """
 
 import argparse
 import sys
-
-
-def _coerce(v):
-    if v.lower() in ("true", "false"):
-        return v.lower() == "true"
-    try:
-        return int(v)
-    except ValueError:
-        try:
-            return float(v)
-        except ValueError:
-            return v
 
 
 def main(argv=None):
@@ -41,43 +31,28 @@ def main(argv=None):
     mp = sub.add_parser("mod")
     mp.add_argument("name")
     mp.add_argument("rest", nargs=argparse.REMAINDER)
-    bp = sub.add_parser(
-        "build",
-        help="apply several mods in sequence, chaining each output into the next base",
-    )
-    bp.add_argument("--base", required=True)
+    bp = sub.add_parser("build", help="compose catalog mods onto a base pak in one pass")
+    bp.add_argument("--base", required=True, help="clean main.pak")
+    bp.add_argument("--src", required=True, help="the base pak's extracted files")
     bp.add_argument("-o", "--out", required=True)
     bp.add_argument(
         "mods",
         nargs="+",
         metavar="MOD",
-        help="mod spec name[:k=v,k=v], e.g. hp-scaling:src=pak_out dict-swap:wordlist=w.txt",
+        help="mod spec id[:k=v,k=v], e.g. randomizer:seed=42 dictionary_swap:wordlist=w.txt",
     )
-    dp = sub.add_parser(
-        "decompile", help="PopCap .luc / directory / main.pak -> clean Lua 5.1 source"
-    )
-    dp.add_argument(
-        "input", help="a .luc file, a directory of .luc files, or a main.pak"
-    )
-    dp.add_argument(
-        "-o", "--out", help="output .lua (single file) or directory (tree/pak)"
-    )
-    dp.add_argument(
-        "--jar", help="patched unluac jar (else auto-located / $BWA_UNLUAC_JAR)"
-    )
-    cp = sub.add_parser(
-        "compile", help="clean Lua 5.1 source -> PopCap .luc (luac + transcode)"
-    )
-    cp.add_argument("input", help="a .lua file or a directory of .lua files")
-    cp.add_argument("-o", "--out", help="output .luc (single file) or directory (tree)")
-    cp.add_argument(
-        "--luac", help="luac (Lua 5.1, LFIELDS_PER_FLUSH=32); else $BWA_LUAC / PATH"
-    )
-    cp.add_argument(
-        "--ref",
-        help="original PopCap .luc (file) or directory of originals (tree) "
-        "to pin constant types and per-PC opcode variants",
-    )
+    dp = sub.add_parser("decompile", help="PopCap Lua bytecode -> source")
+    dp.add_argument("input", help="a .luc file, a folder of them, or a main.pak")
+    dp.add_argument("-o", "--out", required=True, help=".lua file, or folder")
+    cp = sub.add_parser("compile", help="PopCap Lua source -> bytecode")
+    cp.add_argument("input", help="a .lua file or a folder of them")
+    cp.add_argument("-o", "--out", required=True, help=".luc file, or folder")
+    cp.add_argument("--chunkname", help="name shown in the game's error messages")
+    sub.add_parser("save", add_help=False)
+    if argv[:1] == ["save"]:
+        from bwakit.game import save
+
+        return save.main(argv[1:])
     a = p.parse_args(argv)
 
     if a.cmd == "unpack":
@@ -94,51 +69,43 @@ def main(argv=None):
 
         import_module(f"bwakit.mods.{a.name.replace('-', '_')}").cli(a.rest)
     elif a.cmd == "build":
-        from importlib import import_module
         import os
+        from modkit import build as MB
 
-        cur, intermediates, n = a.base, [], len(a.mods)
-        for i, spec in enumerate(a.mods):
+        cat = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mods")
+        alias = {"hp_scaling": "enemy_hp_scaling", "dict_swap": "dictionary_swap"}
+        dirs, overrides = [], {}
+        for spec in a.mods:
             name, _, optstr = spec.partition(":")
-            opts = {}
+            mid = alias.get(name.replace("-", "_"), name.replace("-", "_"))
+            if not os.path.isfile(os.path.join(cat, mid, "mod.json")):
+                p.error("no mod %r in %s" % (name, cat))
+            dirs.append(os.path.join(cat, mid))
             for kv in optstr.split(",") if optstr else []:
                 k, _, v = kv.partition("=")
                 if k.strip():
-                    opts[k.strip()] = _coerce(v.strip())
-            mod = import_module(f"bwakit.mods.{name.replace('-', '_')}")
-            out = a.out if i == n - 1 else f"{a.out}.step{i}"
-            print(
-                f"[{name}] {opts}  base={os.path.basename(cur)} -> {os.path.basename(out)}"
-            )
-            print("   ", mod.build(base_pak=cur, out_pak=out, **opts))
-            if cur != a.base:
-                intermediates.append(cur)
-            cur = out
-        for t in intermediates:
-            try:
-                os.remove(t)
-            except OSError:
-                pass
+                    overrides.setdefault(mid, {})[k.strip()] = v.strip()
+        game = MB.detect_game(a.src)
+        r = MB.build(a.base, a.src, dirs, a.out, overrides=overrides,
+                     game=game, log=print)
+        print("built %s: %s (%d files)" % (a.out, " -> ".join(r["mods"]), len(r["files"])))
     elif a.cmd == "decompile":
-        from bwakit.bytecode import decompile as D
+        import tempfile
 
-        argv2 = [a.input]
-        if a.out:
-            argv2 += ["-o", a.out]
-        if a.jar:
-            argv2 += ["--jar", a.jar]
-        D.main(argv2)
+        from bwakit.poplua.__main__ import main as poplua
+
+        if not a.input.lower().endswith(".pak"):
+            return int(poplua(["decompile", a.input, "-o", a.out]))
+        from bwakit import popcap_pak
+
+        with tempfile.TemporaryDirectory() as tmp:
+            popcap_pak.extract(a.input, tmp, only=".luc")
+            return int(poplua(["decompile", tmp, "-o", a.out]))
     elif a.cmd == "compile":
-        from bwakit.bytecode import compile as C
+        from bwakit.poplua.__main__ import main as poplua
 
-        argv2 = [a.input]
-        if a.out:
-            argv2 += ["-o", a.out]
-        if a.luac:
-            argv2 += ["--luac", a.luac]
-        if a.ref:
-            argv2 += ["--ref", a.ref]
-        return C.main(argv2)
+        name = ["--chunkname", a.chunkname] if a.chunkname else []
+        return int(poplua(["compile", a.input, "-o", a.out, *name]))
     return 0
 
 

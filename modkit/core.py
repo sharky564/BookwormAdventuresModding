@@ -19,7 +19,7 @@ from . import build as MB
 from . import debuglog
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(HERE)  # bwa-mod-client/ (dev tree)
+REPO = os.path.dirname(HERE)  # the repo root (dev tree)
 USER_CFG = os.path.join(os.path.expanduser("~"), ".bwa-mod.json")
 BWAMOD = ".bwamod"  # per-install data dir inside the modded copy
 
@@ -34,16 +34,6 @@ def catalog_dir():
     return os.path.join(base_dir(), "mods")
 
 
-def luac():
-    if os.environ.get("BWA_LUAC"):
-        return os.environ["BWA_LUAC"]
-    for name in ("luac.exe", "luac"):  # bundled alongside resources
-        cand = os.path.join(base_dir(), name)
-        if os.path.exists(cand):
-            return cand
-    return shutil.which("luac")
-
-
 def _list_exes(d):
     return [f for f in os.listdir(d) if f.lower().endswith(".exe")]
 
@@ -52,18 +42,21 @@ def _is_game_exe(f):
     return "bookworm" in f.lower() or "ba1" in f.lower()
 
 
-def find_exe(d):
-    exes = _list_exes(d)
-    for f in exes:
-        if _is_game_exe(f):
-            return f
-    return exes[0] if exes else None
+def _drm_wrapped(path):
+    """A PopCap DRM loader stub (the real game rides in its overlay): it won't run modded."""
+    from bwakit.popcap_drm_carve import PROTECT_MAGIC
+
+    try:
+        with open(path, "rb") as f:
+            return PROTECT_MAGIC in f.read()
+    except OSError:
+        return False
 
 
 def mod_kind(m):
     if m.get("builder"):
         return "builder"
-    if any(t.get("op") == "replace_file" for t in m.get("transforms", [])):
+    if any(t.get("op") == "replace_file" for g in MB.mod_games(m) for t in MB.mod_transforms(m, g)):
         return "file-replace"
     return "code-inject"
 
@@ -74,10 +67,9 @@ def catalog(game=None):
     for d in sorted(os.listdir(cd)):
         mj = os.path.join(cd, d, "mod.json")
         if os.path.exists(mj):
-            m = json.load(open(mj))
+            m = MB.load_mod(os.path.join(cd, d))
             if game is not None and game not in MB.mod_games(m):
                 continue
-            m["_dir"] = os.path.join(cd, d)
             m["_kind"] = mod_kind(m)
             out.append(m)
     return out
@@ -104,14 +96,48 @@ def plan(ids):
     compat = [
         {"id": m["id"], "note": m["compat_note"]} for m in sel if m.get("compat_note")
     ]
+    issues += _file_issues(sel)
     return {"order": order, "issues": issues, "compat": compat}
+
+
+_FILES = {}  # originals dir -> MB.GameFiles, built once per process
+
+
+def _file_issues(mods):
+    """What build() would reject among the mods' declared transforms: a target that isn't
+    in the game files, or a replaced file anything else touches. (Builder ops depend on
+    their options, so build() checks those.)"""
+    try:
+        st = load_state()
+    except Exception:  # noqa: BLE001 - not set up yet: nothing to check against
+        return []
+    if st["originals"] not in _FILES:
+        _FILES[st["originals"]] = MB.GameFiles(st["originals"])
+    files = _FILES[st["originals"]]
+    game, issues, touched = st.get("title", "ba1"), [], {}
+    for m in mods:
+        for t in MB.mod_transforms(m, game):
+            real = files.real(t["file"])
+            if real is None and not t.get("add"):
+                issues.append("%s targets %s, which isn't in the game files" % (m["id"], t["file"]))
+            touched.setdefault((real or t["file"]).lower(), []).append(
+                (m["id"], t["op"] == "replace_file")
+            )
+    for key, who in touched.items():
+        if any(r for _, r in who) and len({mid for mid, _ in who}) > 1:
+            issues.append(
+                "%s: %s replaces it, so no other mod can edit it"
+                % (key, ", ".join(sorted({mid for mid, r in who if r})))
+            )
+    return issues
 
 
 def is_configured():
     if not os.path.exists(USER_CFG):
         return False
     try:
-        modded = json.load(open(USER_CFG))["modded_dir"]
+        with open(USER_CFG, encoding="utf-8") as f:
+            modded = json.load(f)["modded_dir"]
         return os.path.exists(os.path.join(modded, BWAMOD, "state.json"))
     except Exception:
         return False
@@ -120,8 +146,10 @@ def is_configured():
 def load_state():
     if not is_configured():
         raise RuntimeError("No install configured. Run init / set up first.")
-    modded = json.load(open(USER_CFG))["modded_dir"]
-    return json.load(open(os.path.join(modded, BWAMOD, "state.json")))
+    with open(USER_CFG, encoding="utf-8") as f:
+        modded = json.load(f)["modded_dir"]
+    with open(os.path.join(modded, BWAMOD, "state.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
 def current_title():
@@ -133,10 +161,11 @@ def current_title():
 
 
 def save_state(st):
-    open(os.path.join(st["modded_dir"], BWAMOD, "state.json"), "w").write(
-        json.dumps(st, indent=2)
-    )
-    json.dump({"modded_dir": st["modded_dir"]}, open(USER_CFG, "w"))
+    path = os.path.join(st["modded_dir"], BWAMOD, "state.json")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps(st, indent=2))
+    with open(USER_CFG, "w", encoding="utf-8") as f:
+        json.dump({"modded_dir": st["modded_dir"]}, f)
 
 
 @contextlib.contextmanager
@@ -150,6 +179,7 @@ def _install_lock(key_path, what="build"):
     written for the message."""
     digest = hashlib.sha256(os.path.abspath(key_path).encode()).hexdigest()[:16]
     key = os.path.join(tempfile.gettempdir(), f"bwamod-{digest}.lock")
+    pid_file = key + ".pid"  # Windows won't let anyone read the locked byte itself
     f = open(key, "a+")
     try:
         f.seek(0)
@@ -163,16 +193,17 @@ def _install_lock(key_path, what="build"):
 
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            f.seek(0)
-            holder = f.read().strip() or "another process"
+            try:
+                with open(pid_file) as pf:
+                    holder = pf.read().strip() or "another process"
+            except OSError:
+                holder = "another process"
             raise RuntimeError(
                 f"This install is already being worked on by {holder} (a {what} is in "
                 "progress). Close the extra Mod Builder window and try again."
             )
-        f.seek(0)
-        f.truncate()
-        f.write(f"PID {os.getpid()}")
-        f.flush()
+        with open(pid_file, "w") as pf:
+            pf.write(f"PID {os.getpid()}")
         yield
     finally:
         try:
@@ -276,6 +307,13 @@ def init_install(
                 "Game is in a protected location; putting the modded copy in your "
                 "home folder instead: %s" % modded
             )
+    g = os.path.normcase(os.path.abspath(game))
+    mo = os.path.normcase(os.path.abspath(modded))
+    if g == mo or mo.startswith(g + os.sep) or g.startswith(mo + os.sep):
+        raise RuntimeError(
+            "The modded copy (%s) can't be the game folder or sit inside/around it -- "
+            "choose a separate folder." % modded
+        )
     if not _writable_dir(os.path.dirname(modded) or "."):
         raise RuntimeError(
             "Can't write the modded copy to %s (no permission). Choose a different "
@@ -310,7 +348,11 @@ def init_install(
             P.extract(template, originals)
 
     exes = _list_exes(modded)
-    games = [f for f in exes if _is_game_exe(f)]
+    # the DRM loader stub won't run a modded pak; prefer the carved/real exe beside it
+    games = sorted(
+        (f for f in exes if _is_game_exe(f)),
+        key=lambda f: _drm_wrapped(os.path.join(modded, f)),
+    )
     chosen = (
         exe
         if (exe and exe in exes)
@@ -354,39 +396,14 @@ def init_install(
     return st
 
 
-def _coerce_overrides(ids, overrides):
-    """Keep only override keys declared in each mod's param_spec, coerced to the
-    declared type. Protects builder.build() from unexpected kwargs / bad types."""
+def _params(ids, overrides):
+    """{id: params} for the selected builder mods, validated (raises naming the option)."""
     cat = {m["id"]: m for m in catalog()}
-    clean = {}
-    for mid, vals in (overrides or {}).items():
-        if mid not in ids:
-            continue
-        spec = {p["key"]: p for p in cat.get(mid, {}).get("param_spec", [])}
-        out = {}
-        for k, v in (vals or {}).items():
-            if k not in spec:
-                continue
-            t = spec[k].get("type", "text")
-            try:
-                if t == "bool":
-                    v = (
-                        v.strip().lower() in ("1", "true", "yes", "on")
-                        if isinstance(v, str)
-                        else bool(v)
-                    )
-                elif t == "int":
-                    v = int(v)
-                elif t == "float":
-                    v = float(v)
-                else:
-                    v = str(v)
-            except (ValueError, TypeError):
-                continue
-            out[k] = v
-        if out:
-            clean[mid] = out
-    return clean
+    return {
+        i: MB.mod_params(cat[i], (overrides or {}).get(i))
+        for i in ids
+        if cat[i].get("param_spec") or (overrides or {}).get(i)
+    }
 
 
 def build(ids, overrides=None, log=None):
@@ -404,8 +421,13 @@ def build(ids, overrides=None, log=None):
         )
     if not ids:
         raise RuntimeError("Select at least one mod.")
-    overrides = _coerce_overrides(ids, overrides)
-    mod_dirs = [os.path.join(catalog_dir(), i) for i in ids]
+    overrides = {i: v for i, v in (overrides or {}).items() if i in ids}
+    try:
+        params = _params(ids, overrides)
+    except ValueError as e:
+        raise RuntimeError(str(e))
+    by_id = {m["id"]: m for m in catalog(game)}
+    mod_dirs = [by_id[i]["_dir"] for i in ids]
     out = os.path.join(st["modded_dir"], "main.pak")
     log("Verifying template and composing: %s" % ", ".join(ids))
     sink = io.StringIO()  # swallow builders' chatty stdout
@@ -416,17 +438,18 @@ def build(ids, overrides=None, log=None):
                 st["originals"],
                 mod_dirs,
                 out,
-                luac=luac(),
                 known_hashes=[st["template_sha256"]],
                 work_dir=os.path.join(st["modded_dir"], BWAMOD, "stage"),
                 overrides=overrides,
                 game=game,
+                log=log,
             )
     except Exception as e:
         debuglog.record(f"build failed: {','.join(ids)} | set={overrides}")
         tail = "\n".join(sink.getvalue().splitlines()[-4:])
         raise RuntimeError(str(e) + (("\n" + tail) if tail.strip() else ""))
     st["installed"] = r["mods"]
+    st["installed_params"] = params  # to reproduce a build that crashes in game
     save_state(st)
     log("Built %s" % out)
     log("Files changed: %d   order: %s" % (len(r["files"]), " -> ".join(r["mods"])))
@@ -461,7 +484,16 @@ def launch():
 
 def restore():
     st = load_state()
-    shutil.copy2(st["template"], os.path.join(st["modded_dir"], "main.pak"))
+    out = os.path.join(st["modded_dir"], "main.pak")
+    with _install_lock(st["modded_dir"], "restore"):
+        try:
+            shutil.copy2(st["template"], out + ".tmp")
+            os.replace(out + ".tmp", out)
+        except PermissionError as e:
+            raise RuntimeError(
+                "Can't write %s -- close the game if it's running (%s)" % (out, e)
+            )
     st["installed"] = []
+    st.pop("installed_params", None)
     save_state(st)
     return {"restored": True}

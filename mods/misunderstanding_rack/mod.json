@@ -1,14 +1,17 @@
 {
   "id": "misunderstanding_rack",
   "name": "Misunderstanding Rack",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "games": [
-    "ba1"
+    "ba1",
+    "ba2"
   ],
-  "description": "Every rack always spells MISUNDERSTANDING, in every campaign chapter. Pair with skip_intro_tutorial so 1.1 stays playable.",
+  "description": "Every rack always spells MISUNDERSTANDING, in every campaign chapter (mini-games, the arena and BA2's Stuffy prologue keep their normal letters; BA2's chapter 4.1 can open on an ordinary rack; one Scramble brings the word back). Needs skip_intro_tutorial: BA1's 1.1 tutorial waits for P-L-A-Y tiles this rack never has.",
   "author": "you",
   "apply_order": 50,
-  "requires": [],
+  "requires": [
+    "skip_intro_tutorial"
+  ],
   "conflicts": [],
   "transforms": [
     {
@@ -21,9 +24,7 @@
     {
       "file": "scripts/TileEngine.luc",
       "op": "inject_self_call",
-      "markers": [
-        "mOldBaseAnim"
-      ],
+      "function": "TileEngine:RegisterTile",
       "method": "NextNeeded",
       "args": [
         1,
@@ -35,10 +36,7 @@
     {
       "file": "scripts/TileEngine.luc",
       "op": "inject_self_call",
-      "markers": [
-        "mPipCel",
-        "mLetterAscent"
-      ],
+      "function": "TileEngine:ChangeLetter",
       "method": "NextNeeded",
       "args": [
         1,

@@ -6,4 +6,4 @@ transforms target protos by content (marker constants) and compute indices
 dynamically, independently authored mods compose onto the same file automatically.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -96,11 +96,12 @@ def diagnose(path: str):
     )
 
 
-def extract(pak: str, outdir: str) -> int:
+def extract(pak: str, outdir: str, only: str = "") -> int:
     """Unpack a .pak into outdir (mirrors internal '\\'-separated paths). Returns the
-    number of files written. In-process equivalent of the `--extract` CLI, so callers
+    number of files written; `only` keeps names with that ending. In-process equivalent of the `--extract` CLI, so callers
     (and a frozen app) don't have to spawn a Python subprocess."""
     data, entries = parse(pak)
+    entries = [e for e in entries if e["name"].lower().endswith(only)]
     for e in entries:
         dst = os.path.join(outdir, e["name"].replace("\\", os.sep))
         os.makedirs(os.path.dirname(dst), exist_ok=True)

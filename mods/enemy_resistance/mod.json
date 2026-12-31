@@ -1,35 +1,66 @@
 {
   "id": "enemy_resistance",
   "name": "Enemy Resistance Scaling",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "games": [
-    "ba1"
+    "ba1",
+    "ba2"
   ],
-  "description": "Later-book enemies take progressively less damage, scaling with their global enemy index. Book 1 is unaffected.",
+  "description": "Later-book enemies take progressively less damage, scaling with their global enemy index. The first full book (Book 1 in BA1, Books 0 and 4 in BA2) is unaffected.",
   "author": "you",
   "apply_order": 30,
   "requires": [],
   "conflicts": [],
-  "transforms": [
-    {
-      "file": "scripts/creatures/CreatureBaseClass.luc",
-      "op": "append_bound_method",
-      "class": "CreatureBaseClass",
-      "method": "ApplyResistance",
-      "source": "ApplyResistance.lua"
-    },
-    {
-      "file": "scripts/creatures/CreatureBaseClass.luc",
-      "op": "inject_self_call",
-      "markers": [
-        "HandleOverkill"
-      ],
-      "method": "ApplyResistance",
-      "args": [
-        1
-      ],
-      "ret": 1,
-      "at_pc": 16
-    }
-  ]
+  "transforms": {
+    "ba1": [
+      {
+        "file": "scripts/creatures/CreatureBaseClass.luc",
+        "op": "append_bound_method",
+        "class": "CreatureBaseClass",
+        "method": "ApplyResistance",
+        "source": "ApplyResistance.lua"
+      },
+      {
+        "file": "scripts/creatures/CreatureBaseClass.luc",
+        "op": "inject_self_call",
+        "function": "CreatureBaseClass:DecHealth",
+        "method": "ApplyResistance",
+        "args": [
+          1
+        ],
+        "ret": 1,
+        "at_pc": 16,
+        "expect": [
+          "GETGLOBAL~",
+          "SUB",
+          "SETGLOBAL~"
+        ]
+      }
+    ],
+    "ba2": [
+      {
+        "file": "scripts/creatures/CreatureBaseClass.luc",
+        "op": "append_bound_method",
+        "class": "CreatureBaseClass",
+        "method": "ApplyResistance",
+        "source": "ApplyResistance.lua"
+      },
+      {
+        "file": "scripts/creatures/CreatureBaseClass.luc",
+        "op": "inject_self_call",
+        "function": "CreatureBaseClass:DecHealth",
+        "method": "ApplyResistance",
+        "args": [
+          1
+        ],
+        "ret": 1,
+        "at_pc": 47,
+        "expect": [
+          "GETGLOBAL~",
+          "SUB",
+          "SETGLOBAL~"
+        ]
+      }
+    ]
+  }
 }

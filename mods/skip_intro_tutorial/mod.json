@@ -1,11 +1,12 @@
 {
   "id": "skip_intro_tutorial",
   "name": "Skip Intro Tutorial",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "games": [
-    "ba1"
+    "ba1",
+    "ba2"
   ],
-  "description": "Marks the PLAY tutorial complete (NeedsIntroTileHelp=false) before it can start, so chapter 1.1 is playable even when a rack mod removes the P/L/A/Y tiles it requires.",
+  "description": "Marks the PLAY tutorial complete (NeedsIntroTileHelp=false) before it can start, so chapter 1.1 (BA1) is playable even when a rack mod removes the P/L/A/Y tiles it requires. In BA2 it skips the same lesson at the start of the Stuffy prologue; Stuffy's later lessons still run.",
   "author": "you",
   "apply_order": 20,
   "requires": [],
@@ -14,10 +15,7 @@
     {
       "file": "scripts/BattleEngine.luc",
       "op": "inject_global_call",
-      "markers": [
-        "NeedsIntroTileHelp",
-        "SetupIntroText"
-      ],
+      "function": "BattleEngine:IntroDialogComplete",
       "global": "profile",
       "method": "Set",
       "args": [

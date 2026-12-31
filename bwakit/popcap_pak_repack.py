@@ -92,40 +92,51 @@ def repack(original_pak, modified_dir, output_pak):
     (n_files, n_substituted, n_size_changed)."""
     version, entries = _read_table(original_pak)
     subbed = resized = 0
-    have = set()
+    # Matched case-insensitively, as the engine and Windows match names: a stage file spelt
+    # differently from its entry replaces it rather than being appended as a duplicate.
+    staged = {}
+    for root, _, files in os.walk(modified_dir):
+        for fn in files:
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, modified_dir).replace(os.sep, "\\")
+            staged[rel.lower()] = (rel, full)
     for e in entries:
-        rel = e["name"].decode("latin-1").replace("\\", os.sep)
-        have.add(os.path.normpath(rel))
-        cand = os.path.join(modified_dir, rel)
-        if os.path.isfile(cand):
-            new = open(cand, "rb").read()
+        hit = staged.pop(e["name"].decode("latin-1").lower(), None)
+        if hit:
+            new = open(hit[1], "rb").read()
             e["payload"] = new
             subbed += 1
             if len(new) != e["size"]:
                 resized += 1
         else:
             e["payload"] = e["orig_payload"]
-    # append files under modified_dir that have no original entry (added content)
+    # files under modified_dir with no original entry are added content
     if entries:
         default_ft = entries[0]["filetime"]
-        for root, _, files in os.walk(modified_dir):
-            for fn in files:
-                full = os.path.join(root, fn)
-                rel = os.path.normpath(os.path.relpath(full, modified_dir))
-                if rel in have:
-                    continue
-                payload = open(full, "rb").read()
-                entries.append(
-                    {
-                        "name": rel.replace(os.sep, "\\").encode("latin-1"),
-                        "size": len(payload),
-                        "filetime": default_ft,
-                        "payload": payload,
-                    }
-                )
+        for rel, full in sorted(staged.values()):
+            payload = open(full, "rb").read()
+            entries.append(
+                {
+                    "name": rel.encode("latin-1"),
+                    "size": len(payload),
+                    "filetime": default_ft,
+                    "payload": payload,
+                }
+            )
     blob = build_pak(version, entries)
-    with open(output_pak, "wb") as f:
-        f.write(blob)
+    # Write beside the target and swap it in, so a failure never leaves a truncated pak.
+    tmp = output_pak + ".tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(blob)
+        os.replace(tmp, output_pak)
+    except PermissionError as e:
+        raise PermissionError(
+            "can't write %s -- close the game if it's running (%s)" % (output_pak, e)
+        ) from e
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return len(entries), subbed, resized
 
 
