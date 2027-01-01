@@ -231,7 +231,7 @@ def _moved(src, seed, level, keep_bosses, chapter1):
 
 
 def _balance_transforms(src, seed, level, keep_bosses, chapter1, balance_level):
-    """Emit `scale_health` ops that rescale each MOVED creature's HP by the ratio of Lex's
+    """Rescale each MOVED creature's HP, and its armor if it has any, by the ratio of Lex's
     damage where it now sits vs. where it normally sits, shaped by the chosen difficulty.
     Uses the same permutation as the roster shuffle."""
     if balance_level not in _BALANCE:
@@ -245,6 +245,12 @@ def _balance_transforms(src, seed, level, keep_bosses, chapter1, balance_level):
             continue
         rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")
         ops.append({"file": rel, "op": "scale_health", "factor": round(factor, 4)})
+        if any(E._s(v) == "XPDefenseBonus" for p in T.parse_full("%s/%s" % (src, rel)).protos for _, v in p.consts):
+            ops += [
+                {"op": "repoint_global", "file": rel, "from": "XPDefenseBonus", "to": nm + "Armor"},
+                {"op": "append_script", "file": rel, "source": "Armor.lua",
+                 "names": {"CLASS": nm, "FACTOR": "%.4f" % factor}},
+            ]  # fmt: skip
     return ops
 
 

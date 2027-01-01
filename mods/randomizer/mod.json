@@ -1,7 +1,7 @@
 {
   "id": "randomizer",
   "name": "Randomizer (enemies + treasures)",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "games": [
     "ba1",
     "ba2"
@@ -61,9 +61,9 @@
     {
       "key": "balance_hp",
       "type": "int",
-      "label": "Balance moved-enemy HP (0-3)",
+      "label": "Balance moved-enemy HP and armor (0-3)",
       "default": 2,
-      "help": "Fits an enemy's HP to where it ends up. 0: off. 3: harshest.",
+      "help": "Fits an enemy's HP and armor to where it ends up. 0: off. 3: harshest.",
       "min": 0,
       "max": 3
     },

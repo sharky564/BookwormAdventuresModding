@@ -399,6 +399,49 @@ def test_moved_enemies_bring_their_sounds(scripts):
                 assert home[old] == came[:2] and where[new] == now[:2]
 
 
+@pytest.mark.parametrize("amount,factor,arena,want", [
+    (3.0, "0.3400", False, 1.0), (1.5, "0.5724", False, 0.75), (0.25, "0.3400", False, 0.25),
+    (0.5, "3.0000", False, 1.5), (3.0, "0.3400", True, 3.0),
+])  # fmt: skip
+def test_armor_is_scaled_with_health(amount, factor, arena, want):
+    with open(os.path.join(RANDOMIZER, "Armor.lua")) as f:
+        src = f.read().replace("$CLASS", "Boss").replace("$FACTOR", factor)
+    vm = _vm(compile_source(src), gTimedMode=arena, int=int, XPDefenseBonus=Table(new=lambda this, n: n))
+    helper = vm.G.get("BossArmor")
+    assert helper.get("new")(helper, amount) == want
+
+
+@pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
+def test_every_rebalanced_armored_enemy_has_its_armor_scaled(scripts):
+    """Same factor as its health, and no armor left that goes round the helper."""
+    from bwakit.mods import randomizer as R
+
+    root = os.path.dirname(os.path.abspath(scripts))
+    health, armor, by_file = {}, {}, {}
+    for o in R.gen_transforms(root, seed="42", level=10, mix_bosses=True, balance_hp=2, mods=["skip_intro_tutorial"]):
+        by_file.setdefault(o["file"], []).append(o)
+        if o["op"] == "scale_health":
+            health[o["file"]] = "%.4f" % o["factor"]
+        elif o.get("source") == "Armor.lua":
+            armor[o["file"]] = o["names"]["FACTOR"]
+    strings = lambda p: {R.E._s(v) for t, v in p.consts if t == "str"}  # noqa: E731
+    armored = {f for f in health if any("XPDefenseBonus" in strings(p) for p in X.load_chunk(os.path.join(root, f)).protos)}
+    assert len(armored) > 30 and armor == {f: health[f] for f in armored}
+    for f in armored:
+        chunk = X.load_chunk(os.path.join(root, f))
+        ctx = {}
+        for o in sorted(by_file[f], key=lambda o: o["op"] in X.SPLICING_OPS):
+            X.apply_op(chunk, o, RANDOMIZER, ctx)
+        loads = [
+            {R.E._s(p.consts[(w >> 6) & 0x3FFFF][1]) for w in p.code if (w & 0x3F) in R.E._GLOBAL_OPS}
+            for p in R.E._walk(chunk)
+        ]
+        assert sum("XPDefenseBonus" in names for names in loads) == 1, f  # the helper's own
+        helper = next(o["names"]["CLASS"] for o in by_file[f] if o.get("source") == "Armor.lua") + "Armor"
+        made = X.init_proto(chunk)
+        assert helper in {R.E._s(made.consts[(w >> 6) & 0x3FFFF][1]) for w in made.code if (w & 0x3F) in R.E._GLOBAL_OPS}, f
+
+
 @pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
 @pytest.mark.parametrize("seed", ["1", "42", "7"])
 def test_balanced_xp_fits_the_place(scripts, seed):
