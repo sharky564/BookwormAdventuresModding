@@ -5,4 +5,4 @@ Layers: pak (popcap_pak/_repack) · Lua compiler and decompiler (poplua) · byte
 After `pip install -e .` everything imports as `bwakit.*` with no sys.path juggling.
 """
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
