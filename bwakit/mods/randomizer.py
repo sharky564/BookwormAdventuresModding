@@ -32,6 +32,27 @@ _SURVIVAL = {
     "Caterpillar", "MonkeyKing", "DanceBattle", "TheMachine",
 }
 
+# BA2's treasure screen wants two treasures and a companion; see _can_always_equip.
+_COMPANIONS = {
+    "MotherGoose", "CheshireCat", "MasterWong", "MonkeyKingCompanion", "Herbert", "Skeleskull",
+}
+# {upgrade: the treasure it replaces}. An upgrade that comes first replaces nothing, and both
+# treasures then sit in the same place on the treasure screen.
+_UPGRADES = {
+    "ArchOfApollo": "ArtemisBow", "AegisOfAthena": "PoseidonsShield",
+    "TheseusBoots": "IcarusSandals", "HandOfHercules": "HephaestusHammer",
+    "EndlessGemPouch": "JeweledKey", "RobeOfTheShiftingEye": "CloakOfShades",
+    "MagicGenieLamp": "SphinxLantern", "TabletOfTheAges": "TomeOfTheAncients",
+    "SilverCompass": "MagistratesMap", "FatesCoin": "WanderersCharm",
+    "ImmortalWrappings": "GargantuanGirdle", "SlayerTalisman": "WolfbaneNecklace",
+    "LookingGlass": "SingingHarp", "BookOfTheDead": "SuperSutra",
+    "Enlightenment": "TaoOfLex", "UnpetrifiedWood": "MagicPen",
+    "FarmersZodiac": "MacFarmersAlmanac", "FiniteEngine": "BovineBoosters",
+    "IronRod": "GumdropNecklace", "MonkeyPaw": "TigerTooth", "Sumoflange": "CelestialKey",
+    "TimeHelmet": "MadHat", "TinFoilHat": "EatMeDrinkMe",
+    "ChampionCake": "Breakfast",  # the prologue's, so always there first
+}
+
 
 def _books(src):
     from modkit.build import detect_game
@@ -380,33 +401,64 @@ def _resolve(src, relpath):
     return "/".join(real)
 
 
-def _treasure_plan(src, seed, include_tutorial=False):
-    """{boss_script_relpath: (old_treasure, new_treasure)} for bosses whose award changed,
-    shuffled within each book. The tutorial boss keeps its award (1.2's lesson names it)
-    unless the tutorial is in play."""
+def _can_always_equip(awards):
+    """Whether BA2 can equip what it must after each award. Up to three treasures are all
+    equipped, and there is room for one companion; from the fourth on the treasure screen
+    wants a companion and two others."""
+    for owned in ({"Breakfast"}, set()):  # with and without the prologue
+        for new in awards:
+            owned = owned - {_UPGRADES.get(new)} | {new}
+            companions = len(owned & _COMPANIONS)
+            if len(owned) <= 3 and companions > 1:
+                return False
+            if len(owned) > 3 and not (companions and len(owned) - companions >= 2):
+                return False
+    return True
+
+
+@functools.lru_cache(maxsize=2)
+def _boss_awards(src):
+    """((book, chapter), boss script relpath, the treasure it gives) per chapter, in order."""
     tnames = _treasure_names(src)
-    plan = {}
+    awards = []
     for b in _books(src):
         pchaps = E.chapter_slots(
             E.chapter_scripts_proto(
                 T.parse_full("%s/scripts/packs/Book%d.luc" % (src, b))
             )
         )
-        bosses = []
         for ci, ch in enumerate(pchaps, start=1):
-            if (b, ci) == _TUTORIAL and not include_tutorial:
-                continue
             rel = _resolve(src, "scripts/%s.luc" % ch[-1][2])  # boss creature script
-            bosses.append(
-                (rel, E.boss_treasure(T.parse_full("%s/%s" % (src, rel)), tnames))
-            )
-        rng = random.Random("%s:treasures:book%d" % (seed, b))
-        news = [o for _, o in bosses]
+            award = E.boss_treasure(T.parse_full("%s/%s" % (src, rel)), tnames)
+            awards.append(((b, ci), rel, award))
+    return awards
+
+
+def _treasure_plan(src, seed, include_tutorial=False):
+    """{boss_script_relpath: (old_treasure, new_treasure)} for bosses whose award changed,
+    shuffled across the whole game (every book's treasures load when the game starts), with a
+    treasure always before its upgrade. The tutorial boss keeps its award (1.2's lesson names
+    it) unless the tutorial is in play."""
+    bosses = [
+        (rel, award)
+        for at, rel, award in _boss_awards(src)
+        if at != _TUTORIAL or include_tutorial
+    ]
+    rng = random.Random("%s:treasures" % seed)
+    news = [o for _, o in bosses]
+    while True:
         rng.shuffle(news)
-        for (rel, old), new in zip(bosses, news):
-            if old and new and new != old:
-                plan[rel] = (old, new)
-    return plan
+        for up, base in _UPGRADES.items():
+            if up in news and base in news and news.index(up) < news.index(base):
+                i, j = news.index(up), news.index(base)
+                news[i], news[j] = base, up
+        if not _COMPANIONS & set(news) or _can_always_equip(news):
+            break
+    return {
+        rel: (old, new)
+        for (rel, old), new in zip(bosses, news)
+        if old and new and new != old
+    }
 
 
 def _roster_transforms(src, seed, level, keep_bosses, include_tutorial):
@@ -494,15 +546,19 @@ def gen_transforms(
         if mix_bosses and int(level):
             ops += _mix_transforms(*args, treasures)
     if treasures:
-        if _books(src) != _BOOKS["ba1"]:
-            raise ValueError(
-                "the treasure shuffle is BA1 only: BA2's treasure screen needs a companion "
-                "among the picks, and shuffled awards could leave you without one"
-            )
         ops += [
             {"op": "repoint_global", "file": rel, "from": old, "to": new}
             for rel, (old, new) in sorted(_treasure_plan(src, seed, include_tutorial).items())
         ]
+        if _books(src) == _BOOKS["ba2"]:
+            ops += [
+                {"op": "append_script", "file": _resolve(src, rel), "source": source}
+                for rel, source in (
+                    ("scripts/BattleEngine.luc", "NewCompanion.lua"),
+                    ("scripts/books/Book.luc", "CompanionArrives.lua"),
+                    ("scripts/BookManager.luc", "CompanionWaits.lua"),
+                )
+            ]
     if enemies and balance_hp:
         ops += _balance_transforms(*args, int(balance_hp))
     if enemies and balance_xp:

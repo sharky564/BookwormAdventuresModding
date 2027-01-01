@@ -323,8 +323,53 @@ def test_ba2_randomizer_keeps_the_rosters_in_step():
     }
     moved = {r[2] for o in ops if o["op"] == "repoint_roster" for r in o["repoints"]}
     assert moved and not moved & (R._SURVIVAL | {"BigBadWolf", "Stuffy"})
-    with pytest.raises(ValueError, match="BA1 only"):
-        R.gen_transforms(root, treasures=True)
+
+
+@pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
+def test_shuffled_treasures_fit_the_treasure_screen(scripts):
+    """Every treasure comes once, from any book; none comes after the upgrade that shares its
+    place on the screen, and BA2's screen (two treasures and a companion) can be completed."""
+    from bwakit.game import encounters as E
+    from bwakit.mods import randomizer as R
+
+    root = os.path.dirname(os.path.abspath(scripts))
+    facts = {}
+    for name in R._treasure_names(root):
+        vm = VM(setmetatable=lambda t, m: t, TreasureBaseClass=Table())
+        vm.load(open(os.path.join(root, R._resolve(root, "scripts/treasures/%s.luc" % name)), "rb").read())
+        facts[name] = tuple(vm.G.get(name).get(k) for k in ("BOOK", "POS", "NUMBER"))
+    ba2 = R._books(root) == R._BOOKS["ba2"]
+    assert {n for n, (_, pos, _) in facts.items() if ba2 and 12 < pos < 19} == (R._COMPANIONS if ba2 else set())
+    pairs = {u: b for u in facts for b in facts if facts[u][1] == facts[b][1] and facts[u][::2] > facts[b][::2]}
+    assert pairs and pairs == {u: b for u, b in R._UPGRADES.items() if u in facts and b in facts}
+
+    home = {}
+    for b in R._books(root):
+        chapters = E.chapter_slots(E.chapter_scripts_proto(F.parse_full("%s/scripts/packs/Book%d.luc" % (root, b))))
+        for c, ch in enumerate(chapters, 1):
+            rel = R._resolve(root, "scripts/%s.luc" % ch[-1][2])
+            home[rel] = (b, c), E.boss_treasure(F.parse_full("%s/%s" % (root, rel)), set(facts))
+    vanilla = dict(home.values())
+    moved, early, strangers = set(), set(), 0
+    for seed in range(40):
+        plan = R._treasure_plan(root, str(seed))
+        now = {at: plan.get(rel, (None, was))[1] for rel, (at, was) in home.items()}
+        when = {t: at for at, t in now.items()}
+        assert sorted(when) == sorted(vanilla.values())
+        assert all(when[b] < when[u] for u, b in pairs.items())
+        moved |= {t for at, t in now.items() if vanilla[at] != t}
+        strangers += sum(facts[t][0] != at[0] for at, t in now.items())
+        for places in ({19}, set()) if ba2 else ():  # by place on the screen: an upgrade takes its base's
+            for at in sorted(now):
+                places = places | {facts[now[at]][1]}
+                companions = sum(12 < p < 19 for p in places)
+                if len(places) > 3:
+                    assert companions >= 1 and len(places) - companions >= 2, (seed, at)
+                else:
+                    assert companions <= 1, (seed, at)
+                    early |= {at for _ in range(companions)}
+    assert strangers > 400 and (not ba2 or {(4, 1), (4, 2), (4, 3)} <= early)
+    assert moved == set(facts) - {"ArtemisBow"}  # 1.1 is the tutorial
 
 
 @pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
@@ -404,6 +449,135 @@ def test_the_chapter_gives_its_treasure(tmp_path, chapter, final, timed, treasur
     engine = vm.G.get("BattleEngine")
     engine.get("SetupEnemy")(engine, False, "X", False, final)
     assert engine.get("mEnemyPtr").get("mTreasure") == treasure
+
+
+ALTAR = """def BattleEngine = {};
+function BattleEngine:DrawAltar(g, awl) {
+	log("altar");
+}
+function BattleEngine:UpdateEndChapterState() {
+	log("update");
+}
+function BattleEngine:Destructor() {
+	log("end");
+}
+"""
+
+
+@pytest.mark.parametrize("chapter,companion,scene,first,replay,drawn", [
+    (10, True, False, False, False, ["MonkeyKing"]), (1, False, False, False, False, ["altar"]),
+    (1, True, True, False, False, []),  # the companion is in its own scene
+    (3, True, False, False, False, []),  # so is this one: the chapter's
+    (3, True, False, True, False, ["MonkeyKing"]), (7, False, False, True, False, ["altar"]),  # before the story scene
+    (3, False, False, False, True, ["altar"]),  # a replay shows its trophy on the altar
+])
+def test_a_new_companion_takes_the_altars_place(tmp_path, chapter, companion, scene, first, replay, drawn):
+    chunk = _chunk(tmp_path, ALTAR)
+    X.apply_op(chunk, {"op": "append_script", "source": "NewCompanion.lua"}, RANDOMIZER)
+    log, made = [], []
+
+    def new(this, path):
+        name = path.split("/")[-1][:-4]
+        made.append(name)
+        return Table(mAnimId=5, Play=lambda *a: None, Draw=lambda this, g, x, y: log.append(name),
+                     Update=lambda this: log.append("moves"))
+
+    manager = Table(GetSelectedChapter=lambda this: Table(mChapterNumber=chapter), mSelectedBook=Table(mCompanionScene=scene, mAwardBeforeScene=first))
+    vm = _vm(F.emit_popcap(chunk), log=log.append, gReplayMode=replay, gBookManager=manager, gAppWidth=800,
+             PAMAnimator=Table(new=new), sexy=Table(DeletePopAnim=lambda i: log.append(i)))  # fmt: skip
+    engine, g = vm.G.get("BattleEngine"), Recorder("g", [])
+    for k, v in {"mAltarIsCompanion": companion, "mAltarX": 540, "mPlayerPtr": Table(mLastTreasureName="Monkey King"),
+                 "mAltarFadeOutAmt": 0, "mAltarFadeOutLevel": 0}.items():
+        engine.set(k, v)
+    engine.get("DrawAltar")(engine, g, 0)
+    engine.get("DrawAltar")(engine, g, 0)
+    assert log == drawn * 2 and len(made) == (drawn == ["MonkeyKing"])
+    log.clear()
+    assert engine.get("AwardLeaving")(engine) == 0
+    engine.set("mAltarFadeOutAmt", -3)
+    for level, leaving in ((155, 100), (0, 255)):
+        engine.set("mAltarFadeOutLevel", level)
+        assert engine.get("AwardLeaving")(engine) == leaving
+        engine.get("DrawAltar")(engine, g, 0)
+    assert log == drawn * (1 if first else 2) and engine.get("mAltarX") == 540  # gone once the scene plays
+    log.clear()
+    engine.get("UpdateEndChapterState")(engine)
+    engine.get("Destructor")(engine)
+    assert log == (["update", "moves", 5, "end"] if made else ["update", "end"])
+
+
+BOOK = """def Book = {};
+def BookManager = {};
+def BattleEngine = {};
+Book.mCurrentCutScene = nil;
+Book.mPlayingCutScene = false;
+function Book:GetSelectedChapter() { return {mChapterNumber = 1}; }
+function Book:FinishedOffAllEnemies() { self.mCurrentCutScene = OWN; }
+function Book:HasVictoryCompleteDialog(chapter, stage, ignore_if_seen) { return DIALOG; }
+function Book:OnVictoryComplete(stage) { log("dialog"); }
+function Book:ChapterCompleted(chap_num, lex_won, from_options) { log("completed"); }
+function BookManager:OnVictoryComplete(stage) { return self.mSelectedBook:OnVictoryComplete(stage); }
+function BattleEngine.TreasureDialogDone() { log("curtain"); }
+"""
+
+
+@pytest.mark.parametrize("name,own,dialog,frames", [
+    ("Monkey King", None, False, ["ENTER", "CROWNED"]), ("Mother Goose", None, True, ["ESCAPE", "IDLE"]),
+    ("Mother Goose", Table(mChapNum=10), True, []), (None, None, True, []),
+])
+def test_a_companion_arrives_in_its_own_scene(tmp_path, name, own, dialog, frames):
+    """It waits while the companion is announced, plays, then hands over to the chapter's dialog."""
+    chunk, log, played = _chunk(tmp_path, BOOK), [], []
+    for source in ("CompanionArrives.lua", "CompanionWaits.lua"):
+        X.apply_op(chunk, {"op": "append_script", "source": source}, RANDOMIZER)
+    pam = Table(mAnimId=5, mDone=False, Play=lambda this, f: played.append(f), Update=lambda this: None)
+    engine = Table(mAltarIsCompanion=name is not None, mPlayerPtr=Table(mLastTreasureName=name or "Mad Hat"))
+    vm = _vm(F.emit_popcap(chunk), log=log.append, gReplayMode=False, gTimedMode=False, gAppWidth=800, OWN=own,
+             DIALOG=dialog, gBattleEngine=engine, PAMAnimator=Table(new=lambda this, path, listener: pam),
+             convpanel=Table(Active=lambda: "dialog" in log), sexy=Table(DeletePopAnim=log.append))  # fmt: skip
+    book, manager = vm.G.get("Book"), vm.G.get("BookManager")
+    manager.set("mSelectedBook", book)
+    vm.G.set("gBookManager", manager)
+    book.get("FinishedOffAllEnemies")(book)
+    assert played == ([frames[0], 9999999] if frames else [])
+    assert book.get("HasVictoryCompleteDialog")(book, None, 5, True) == (dialog or bool(frames))
+    started = manager.get("OnVictoryComplete")(manager, 5)
+    if frames:
+        assert started is True and log == []
+        played[:] = played[2:]
+        scene = book.get("mCompanionScene")
+        for _ in frames:
+            book.get("CompanionSceneStopped")(5, "STOPPED", None, pam)
+        assert played[: len(frames)] == frames  # idling repeats
+        for _ in range(100):
+            book.get("UpdateCompanionScene")(scene)
+        assert log == ["dialog" if dialog else "curtain"]
+    else:
+        assert log == ["dialog"]
+    log.clear()
+    book.get("ChapterCompleted")(book, 1, True, False)
+    assert log == ([5, "completed"] if frames else ["completed"])
+
+
+@pytest.mark.parametrize("name,award_first", [("Mother Goose", False), ("Monkey King", True), (None, True)])
+def test_a_story_scene_waits_for_another_award(tmp_path, name, award_first):
+    """Chapter 4.3 keeps Mother Goose's rescue; anything else it gives is shown before that."""
+    chunk, log = _chunk(tmp_path, BOOK), []
+    X.apply_op(chunk, {"op": "append_script", "source": "CompanionArrives.lua"}, RANDOMIZER)
+    own = Table(mChapNum=3, mDrawFunc=None, mPAM=Table(mAnimId=5))
+    engine = Table(mAltarIsCompanion=name is not None, mPlayerPtr=Table(mLastTreasureName=name or "Mad Hat"),
+                   AwardLeaving=lambda this: leaving)  # fmt: skip
+    vm = _vm(F.emit_popcap(chunk), log=log.append, gReplayMode=False, gTimedMode=False, OWN=own, gBattleEngine=engine,
+             sexy=Table(SetPopAnimColor=lambda i, color: log.append(color.get("a"))))  # fmt: skip
+    book = vm.G.get("Book")
+    book.set("mCutScenes", Table(GooseStew=own, Crowned=Table()))
+    book.set("DefaultCutSceneDraw", lambda g, scene: log.append("scene"))
+    vm.G.set("gBookManager", Table(mSelectedBook=book))
+    book.get("FinishedOffAllEnemies")(book)
+    assert book.get("mCompanionScene") is False and book.get("mAwardBeforeScene") is award_first
+    for leaving in (0, 100, 255):
+        own.get("mDrawFunc")(None, own)
+    assert log == ([100, "scene", 255, "scene"] if award_first else [255, "scene"] * 3)
 
 
 def test_a_moved_enemys_animation_plays_the_copy_of_its_sound(tmp_path):

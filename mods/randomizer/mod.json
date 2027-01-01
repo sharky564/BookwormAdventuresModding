@@ -1,7 +1,7 @@
 {
   "id": "randomizer",
   "name": "Randomizer (enemies + treasures)",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "games": [
     "ba1",
     "ba2"
@@ -41,7 +41,7 @@
       "type": "bool",
       "label": "Randomize treasure awards",
       "default": false,
-      "help": "BA1 only."
+      "help": "Shuffled across the whole game. An upgrade never comes before the treasure it replaces, and BA2's treasure screen can always be completed."
     },
     {
       "key": "keep_bosses",
