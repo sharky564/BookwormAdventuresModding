@@ -2,7 +2,7 @@
 """Entry point for the packaged Bookworm Adventures Mod Builder (web UI).
 
 Double-click the built executable, or run `python bwa_mod_gui.py`. Starts a local web
-server bound to localhost and opens the browser. This is the PyInstaller target - see
+server bound to localhost and shows it in an app window, or in the browser. This is the PyInstaller target - see
 BUILDING.md.
 """
 

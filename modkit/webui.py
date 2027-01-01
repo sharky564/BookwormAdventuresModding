@@ -1,10 +1,10 @@
 """bwa-mod-gui -- a local web UI over modkit.core.
 
-Runs a stdlib HTTP server bound to localhost and opens the page in the browser.
-Long actions (init, build) run as background jobs the page polls. No third-party
-deps, so it bundles with PyInstaller like the CLI.
+Runs a stdlib HTTP server bound to localhost and shows the page in an app window
+(modkit.appwindow), or in the browser where there is none. Long actions (init, build)
+run as background jobs the page polls.
 
-  python -m modkit.webui [--port 8765] [--no-browser]
+  python -m modkit.webui [--port 8765] [--browser | --no-browser]
 """
 
 import os
@@ -22,6 +22,7 @@ for _cand in (
 ):
     if _cand not in sys.path and os.path.isdir(_cand):
         sys.path.insert(0, _cand)
+from modkit import appwindow  # noqa: E402
 from modkit import core  # noqa: E402
 from modkit import debuglog  # noqa: E402
 
@@ -200,37 +201,70 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found"})
 
 
-def serve(host="127.0.0.1", port=8765, open_browser=True):
-    debuglog.install("web UI")
-    url = "http://%s:%d/" % (host, port)
+class Server(ThreadingHTTPServer):
+    # On Windows this option lets a second copy take a port that is already in use.
+    allow_reuse_address = os.name != "nt"
+
+
+def _bind(host, port):
+    srv = Server((host, port), Handler)
+    port = srv.server_address[1]
     ALLOWED_HOSTS.update({"%s:%d" % (host, port), "localhost:%d" % port})
+    return srv, "http://%s:%d/" % (host, port)
+
+
+def _working():
+    return any(j["state"] == "running" for j in list(JOBS.values()))
+
+
+def _open_browser(url):
     try:
-        srv = ThreadingHTTPServer((host, port), Handler)
+        webbrowser.open(url)
+    except Exception:  # noqa: BLE001 - the address is printed as well
+        pass
+
+
+def serve(host="127.0.0.1", port=8765, open_browser=True, window=True):
+    """Show the page in an app window until it is closed. Without one (`window` off, or none
+    available) open it in the browser and serve until interrupted."""
+    debuglog.install("web UI")
+    try:
+        srv, url = _bind(host, port)
+        running = None
     except OSError:
-        # Port busy: almost certainly another Mod Builder is already running here. Point the
-        # browser at it and exit, instead of quietly starting a second copy on a random port --
-        # two windows fighting over one install is the footgun we're avoiding. For a deliberate
-        # second instance (e.g. a different game copy), pass --port.
+        # Port busy: almost certainly another Mod Builder. A window gets a port of its own, as
+        # the busy one may belong to an older version; core locks an install while it works on it.
+        srv, running = None, "http://%s:%d/" % (host, port)
+    if window:
+        if srv is None:
+            srv, url = _bind(host, 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        shown = appwindow.run(url, busy=_working)
+        if shown or running:
+            srv.shutdown()
+            srv.server_close()
+        if shown:
+            return
+    if running:
+        # In the browser a second copy would just be left running, so show the first one. For
+        # a deliberate second instance (e.g. a different game copy), pass --port.
         print(
             "Mod Builder already appears to be running at %s -- opening that.\n"
             "(If something else is using port %d, close it or pass --port.)"
-            % (url, port)
+            % (running, port)
         )
         if open_browser:
-            try:
-                webbrowser.open(url)
-            except Exception:
-                pass
+            _open_browser(running)
         return
     print("bwa-mod web UI -> %s   (Ctrl-C to stop)" % url)
     print("debug log: %s" % debuglog.PATH)
     if open_browser:
-        try:
-            webbrowser.open(url)
-        except Exception:
-            pass
+        _open_browser(url)
     try:
-        srv.serve_forever()
+        if window:  # already being served
+            threading.Event().wait()
+        else:
+            srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
@@ -242,9 +276,10 @@ def main(argv=None):
 
     ap = argparse.ArgumentParser(prog="bwa-mod-gui")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--browser", action="store_true", help="use the browser instead of an app window")
+    ap.add_argument("--no-browser", action="store_true", help="only serve the page; open nothing")
     a = ap.parse_args(argv)
-    serve(port=a.port, open_browser=not a.no_browser)
+    serve(port=a.port, open_browser=not a.no_browser, window=not (a.browser or a.no_browser))
 
 
 if __name__ == "__main__":

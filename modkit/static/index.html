@@ -68,6 +68,7 @@
            font-size:12.5px;max-height:240px;overflow:auto;white-space:pre-wrap}
   .setup .body{padding:18px 20px;max-width:640px}
   .setup label{display:block;font-weight:600;font-size:13px;margin:14px 0 5px}
+  .pick{display:flex;gap:8px} .pick .btn{white-space:nowrap} .pick .btn[hidden]{display:none}
   .setup input[type=text]{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:14px}
   .setup .hint{color:var(--muted);font-size:12.5px;margin-top:4px}
   .setup .row{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:13.5px}
@@ -240,18 +241,30 @@ function setupView(status){
        "… Modded" folder, the original <code>main.pak</code> is backed up and hashed as the build
        template, and the copy's game files are unpacked once. Your original install is never touched.</p>
      <label>Game folder</label>
-     <input type="text" id="game" placeholder="C:\\Program Files (x86)\\…\\Bookworm Adventures Deluxe">
+     <div class="pick"><input type="text" id="game" placeholder="C:\\Program Files (x86)\\…\\Bookworm Adventures Deluxe"><button class="btn browse" data-for="game" hidden>Browse…</button></div>
      <div class="hint">The folder that contains <code>main.pak</code> and the game's .exe.</div>
      <details><summary>Advanced</summary>
        <label>Already-extracted originals (optional)</label>
-       <input type="text" id="originals" placeholder="leave blank to unpack automatically">
+       <div class="pick"><input type="text" id="originals" placeholder="leave blank to unpack automatically"><button class="btn browse" data-for="originals" hidden>Browse…</button></div>
        <div class="hint">If you've already extracted the pak, point here to skip the one-time unpack.</div>
        <div class="row"><input type="checkbox" id="force"><label for="force" style="margin:0;font-weight:500">Overwrite the modded folder if it already exists</label></div>
      </details>
      <div style="margin-top:18px"><button class="btn build" id="setupBtn">Set up</button></div>`;
   card.append(body); app.append(card);
   document.getElementById("setupBtn").onclick=doInit;
+  showBrowse();
 }
+
+// Only the app window can show a folder picker; in a browser the path has to be typed.
+function showBrowse(){
+  if(!(window.pywebview && window.pywebview.api)) return;
+  document.querySelectorAll(".browse").forEach(b=>{
+    const field=document.getElementById(b.dataset.for);
+    b.hidden=false;
+    b.onclick=async ()=>{ const p=await window.pywebview.api.pick_folder(field.value.trim()); if(p) field.value=p; };
+  });
+}
+window.addEventListener("pywebviewready", showBrowse);
 
 function poll(jid, done){
   let seen=0;

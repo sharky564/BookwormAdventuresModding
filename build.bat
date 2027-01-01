@@ -1,7 +1,7 @@
 @echo off
 setlocal
 REM Build BookwormModBuilder.exe (single-file, windowed). Run this ON WINDOWS.
-REM Prereqs: Python 3 + `pip install pyinstaller`.
+REM Prereqs: Python 3 + `pip install pyinstaller pywebview`.
 REM The build folder must contain: bwa_mod_gui.py, modkit\, bwakit\, mods\.
 
 pyinstaller --onefile --windowed --name BookwormModBuilder ^

@@ -23,19 +23,21 @@ cleanly. Just build from inside this folder.
 ## 2. Build
 
 ```
-pip install pyinstaller
+pip install pyinstaller pywebview
 build.bat            # Windows      -> dist\BookwormModBuilder.exe
 ./build.sh           # current OS   (sanity check)
 ```
 
 The flags bundle `mods/`, `modkit/static/`, and all of `bwakit` (code + its data files)
-into one file; `--windowed` means no console window appears.
+into one file; `--windowed` means no console window appears. `pywebview` gives the app its own
+window; a build without it opens the browser instead.
 
 ## 3. Run
 
 Double-click `BookwormModBuilder.exe`. It starts a local web server on `127.0.0.1`
-(falling back to a free port if the default is busy) and opens your browser to the mod
-builder. First run: point it at your game folder; then pick mods and Build.
+(falling back to a free port if the default is busy) and shows the mod builder in a window.
+Closing the window stops it. Without Microsoft's WebView2 (part of Windows 11 and most
+Windows 10 PCs) it opens your browser instead. First run: point it at your game folder; then pick mods and Build.
 
 ## 4. Distributing it (SmartScreen / antivirus)
 

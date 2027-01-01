@@ -2,7 +2,7 @@
 
 A fan-made tool for modding **Bookworm Adventures Deluxe** (BA1) and **Bookworm
 Adventures Volume 2** (BA2). It builds a modded copy of the game **from your own
-installed files** - pick some mods in a browser window, click **Build**, and play.
+installed files** - pick some mods, click **Build**, and play.
 
 > ⚠️ **This project ships no game code, scripts, art, or the game's own dictionary.**
 > You need your own copy of the game installed. *Bookworm Adventures*
@@ -21,8 +21,8 @@ One file, no install, no Python needed:
 * **Windows:** download `BookwormModBuilder-windows.exe` and double-click.
 * **macOS / Linux:** download `BookwormModBuilder-macos` / `-linux`, then `chmod +x` it and run.
 
-It opens a page in your browser - point it at your game folder, tick some mods, hit Build,
-and Launch. Because it's an unsigned community build, Windows may say "Windows protected your
+Point it at your game folder, tick some mods, hit Build, and Launch. It opens in its own
+window on Windows and macOS, and in your browser on Linux or if the window can't open. Because it's an unsigned community build, Windows may say "Windows protected your
 PC"; click **More info -> Run anyway** (details in [BUILDING.md](BUILDING.md)).
 
 These binaries are built automatically for each platform by GitHub Actions, so every release
@@ -30,8 +30,8 @@ has a current one.
 
 ## Run from source (Python 3.9+)
 
-1. **Install Python 3.9+** (Windows, macOS, or Linux). Nothing else - the builder uses
-only the Python standard library.
+1. **Install Python 3.9+** (Windows, macOS, or Linux). Nothing else is needed. For
+an app window instead of a browser page, also run `pip install pywebview`.
 2. **Get the code** and open a terminal in the folder:
 
 ```
@@ -45,9 +45,10 @@ only the Python standard library.
    python bwa_mod_gui.py          # or:  ./run.sh   (Windows:  run.bat)
    ```
 
-A page opens at `http://127.0.0.1:8765`.
+Without pywebview, a page opens at `http://127.0.0.1:8765`. Add `--browser` to get the page
+even if you have it.
 
-4. **Point it at your game.** In the setup card, type the full path to your Bookworm
+4. **Point it at your game.** In the setup card, browse to (or type the path of) your Bookworm
 Adventures folder (the one containing `main.pak` and the game `.exe`). The tool makes
 a **separate modded copy** of the install - your original stays untouched - and
 unpacks it once (takes a minute).

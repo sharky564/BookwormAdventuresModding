@@ -197,7 +197,7 @@ just another `build` - never cumulative. The vanilla install is never touched.
 ## Using it - web UI
 
 ```
-python -m modkit.webui            # serves http://127.0.0.1:8765 and opens the browser
+python -m modkit.webui            # serves http://127.0.0.1:8765 in an app window, or the browser
 ```
 
 A single-page app over the same `core`:
@@ -269,6 +269,7 @@ BookwormAdventuresModding/
     core.py        # shared API: state, catalog, plan, init, build, launch, restore
     client.py      # CLI over core
     webui.py       # local HTTP server + JSON API over core (background jobs)
+    appwindow.py   # shows that page in a window of its own (optional: pywebview)
     static/
       index.html   # single-page web UI (vanilla JS/CSS, no build step)
   mods/
