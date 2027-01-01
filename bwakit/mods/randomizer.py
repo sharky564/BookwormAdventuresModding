@@ -16,6 +16,7 @@ import functools
 import random
 import argparse
 import os
+import re
 
 from bwakit.bytecode import luc_file as T
 from bwakit.game import encounters as E
@@ -36,6 +37,17 @@ def _books(src):
     from modkit.build import detect_game
 
     return _BOOKS[detect_game(src)]
+
+
+# Sounds an enemy's animation plays by name, which its script never mentions.
+_ANIMATION_SOUNDS = {
+    "Thief9_10_11": ("SOUND_BOOK2_CH2_WARP",),
+    "DreadPirateAlRobarts": ("SOUND_BOOK2_CH5_ATTACK6",),
+    "Skeletrox": ("SOUND_BOOK6_CH4_DRAGON_ROAR",),
+}
+# What `keep_bosses` may be besides True (stay) and False (trade places with other bosses):
+# every boss but the survival ones joins the enemy pool, so anyone can end a chapter.
+MIX = "mix"
 
 
 # ---- enemy roster -------------------------------------------------------------------
@@ -70,8 +82,10 @@ _REACH_CH = {
 }  # sigma, in "chapters"
 
 
-def _eligible(per_book, b, s, include_tutorial):
-    if s[7] in _SURVIVAL or s[7] in per_book[b][5]:  # survival fights, cutscene owners
+def _eligible(per_book, b, s, include_tutorial, mix=False):
+    if s[7] in _SURVIVAL:
+        return False
+    if s[7] in per_book[b][5] and not mix:  # cutscene owners; see _mix_transforms
         return False
     if (b, s[0]) == _TUTORIAL and not include_tutorial:
         return False
@@ -110,6 +124,8 @@ def _assign(src, seed, level, keep_bosses, include_tutorial=False):
     }
     if level == 0:
         return per_book, orig, name2path
+    mix = keep_bosses == MIX
+    tag = ("mix",) if mix else ()  # its own seeds; the other modes keep theirs
 
     def chap_sigma(members, lvl):
         if lvl in (5, 10):
@@ -124,7 +140,7 @@ def _assign(src, seed, level, keep_bosses, include_tutorial=False):
             (b, i)
             for b in scope
             for i, s in enumerate(per_book[b][4])
-            if s[2] == boss and _eligible(per_book, b, s, include_tutorial)
+            if (mix or s[2] == boss) and _eligible(per_book, b, s, include_tutorial, mix)
         ]
 
     # --- non-boss enemies ---
@@ -133,14 +149,14 @@ def _assign(src, seed, level, keep_bosses, include_tutorial=False):
         for b, i in members(False, books):
             groups.setdefault((b, per_book[b][4][i][0]), []).append((b, i))
         for key, mem in groups.items():
-            _shuffle_members(per_book, mem, seed, level, key, None)
+            _shuffle_members(per_book, mem, seed, level, tag + key, None)
     elif level <= 5:  # within each book, widening locality
         for b in books:
             mem = members(False, (b,))
-            _shuffle_members(per_book, mem, seed, level, ("book", b), chap_sigma(mem, level))
+            _shuffle_members(per_book, mem, seed, level, tag + ("book", b), chap_sigma(mem, level))
     else:  # across all books
         mem = members(False, books)
-        _shuffle_members(per_book, mem, seed, level, ("global",), chap_sigma(mem, level))
+        _shuffle_members(per_book, mem, seed, level, tag + ("global",), chap_sigma(mem, level))
 
     # --- bosses: fixed by default, else shuffled among boss slots in the same scope ---
     if not keep_bosses:
@@ -263,6 +279,76 @@ def _balance_xp_transforms(
     return ops
 
 
+# ---- sounds -------------------------------------------------------------------------
+# A fight can only play the sounds its chapter loads (properties/Book{N}.xml) and the common
+# ones, so a moved enemy's own sounds are listed again in its new chapter. An id can be
+# declared only once, so the copy gets a new one, which the enemy's script then uses. The
+# games do the same for their arena (SOUND_1_TM and so on).
+
+
+def _chapter_sounds(src, b):
+    """A book's resource list, and {chapter: {sound id: (folder, its <Sound> attributes)}}."""
+    with open("%s/%s" % (src, _resolve(src, "properties/Book%d.xml" % b)), encoding="latin-1", newline="") as f:
+        text = f.read()
+    out = {}
+    for group, body in re.findall(r'<Resources id="Book%dChapter(\d+)">(.*?)</Resources>' % b,
+                                  re.sub(r"<!--.*?-->", "", text, flags=re.S), re.S | re.I):  # fmt: skip
+        sounds, folder, prefix = out.setdefault(int(group), {}), "", ""
+        for tag, attrs in re.findall(r"<(SetDefaults|Sound)\b([^>]*?)/?>", body):
+            a = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', attrs))
+            if tag == "SetDefaults":
+                folder, prefix = a.get("path", folder), a.get("idprefix", prefix)
+            else:
+                sounds[prefix + a.pop("id")] = folder, a
+    return text, out
+
+
+def _sound_transforms(src, seed, level, keep_bosses, include_tutorial):
+    """Load each moved enemy's own sounds in the chapter it moved to."""
+    moved, name2path = _moved(src, seed, level, keep_bosses, include_tutorial)
+    lists = {b: _chapter_sounds(src, b) for b in _books(src)}
+    ops, added, arena, animated = [], {}, {}, {}
+    for nm, now, came, _ in moved:
+        if now[:2] == came[:2]:
+            continue
+        home = lists[came[0]][1].get(came[1], {})
+        rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")
+        chunk = T.parse_full("%s/%s" % (src, rel))
+        used = {E._s(v) for p in (chunk, *chunk.protos) for t, v in p.consts if t == "str"}
+        names, heard = {}, set(_ANIMATION_SOUNDS.get(nm, ()))
+        for old in sorted((used | heard) & set(home)):
+            names[old] = "SOUND_MOVED_%d_%d_%s" % (now[0], now[1], old[len("SOUND_"):])
+            added.setdefault(now[:2], {})[names[old]] = home[old]
+        if names:
+            in_script = {old: new for old, new in names.items() if old in used}
+            if in_script:
+                ops.append({"op": "rename_consts", "file": rel, "names": in_script})
+            animated.update({old: names[old] for old in heard & set(names)})
+            arena.setdefault(came[0], {}).update({new: old for old, new in names.items()})
+    for b, (text, _) in lists.items():
+        for (_, chapter), sounds in sorted(x for x in added.items() if x[0][0] == b):
+            lines = []
+            for new, (folder, attrs) in sorted(sounds.items()):
+                lines += ['\t\t<SetDefaults path="%s" idprefix="SOUND_"/>' % folder,
+                          '\t\t<Sound id="%s" %s/>' % (new[len("SOUND_"):], " ".join('%s="%s"' % kv for kv in attrs.items()))]  # fmt: skip
+            at = re.search(r'<Resources id="Book%dChapter%d">' % (b, chapter), text, re.I).end()
+            at = text.index("</Resources>", at)
+            text = text[:at] + "\r\n" + "\r\n".join(lines) + "\r\n\t" + text[at:]
+        if text != lists[b][0]:
+            rel = _resolve(src, "properties/Book%d.xml" % b)
+            ops.append({"op": "replace_file", "file": rel, "data": text.encode("latin-1")})
+    if animated:
+        pairs = ", ".join('%s = "%s"' % kv for kv in sorted(animated.items()))
+        ops.append({"op": "append_script", "file": _resolve(src, "scripts/PAMAnimator.luc"),
+                    "source": "AnimationSounds.lua", "names": {"NAMES": pairs}})  # fmt: skip
+    # The arena finds a boss's sounds by their old names.
+    for b, names in sorted(arena.items()) if keep_bosses is not True else ():
+        lines = "".join("gMovedSound(\"%s\", \"%s\");\n" % kv for kv in sorted(names.items()))
+        ops.append({"op": "append_script", "file": _resolve(src, "scripts/packs/BossList%d.luc" % b),
+                    "source": "ArenaSounds.lua", "names": {"NAMES": lines}})  # fmt: skip
+    return ops
+
+
 # ---- treasure awards ----------------------------------------------------------------
 
 
@@ -354,6 +440,35 @@ def _roster_transforms(src, seed, level, keep_bosses, include_tutorial):
     return ops
 
 
+def _mix_transforms(src, seed, level, keep_bosses, include_tutorial, treasures):
+    """What the games tie to a chapter's usual boss and not to its last place: the treasure
+    and the art of the story cutscenes. (The boss intro and music go by place already.)"""
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
+    tnames = _treasure_names(src)
+    plan = _treasure_plan(src, seed, include_tutorial) if treasures else {}
+    awards, owners = [], []
+    for b in per_book:
+        for i, s in enumerate(per_book[b][4]):
+            was = orig[(b, i)]
+            if s[7] == was:
+                continue
+            key = "b%dc%d" % (b, s[0])
+            if s[2]:
+                rel = _resolve(src, "scripts/%s.luc" % name2path[was])
+                award = E.boss_treasure(T.parse_full("%s/%s" % (src, rel)), tnames)
+                award = plan.get(rel, (None, award))[1]
+                if award:
+                    awards.append("%s = :%s" % (key, award))
+            if was in per_book[b][5] and was not in E.NOT_OWNERS:
+                owners.append('%s = "%s"' % (key, name2path[was]))
+    ops = [{"op": "append_script", "file": _resolve(src, "scripts/BattleEngine.luc"),
+            "source": "BossTreasures.lua", "names": {"TREASURES": ", ".join(awards)}}]  # fmt: skip
+    if owners:
+        ops.append({"op": "append_script", "file": _resolve(src, "scripts/books/Book.luc"),
+                    "source": "Cutscenes.lua", "names": {"OWNERS": ", ".join(owners)}})  # fmt: skip
+    return ops
+
+
 def gen_transforms(
     src,
     *,
@@ -363,6 +478,7 @@ def gen_transforms(
     balance_xp=0,
     level=2,
     keep_bosses=True,
+    mix_bosses=False,
     include_tutorial=False,
     enemies=True,
     **_,
@@ -370,10 +486,13 @@ def gen_transforms(
     """Composable transforms (applied in the build's compose pass, so they stack with other
     mods): roster shuffle + optional treasure shuffle + optional HP/XP balancing, all from one
     deterministic permutation."""
-    args = (src, seed, int(level), bool(keep_bosses), bool(include_tutorial))
+    args = (src, seed, int(level), MIX if mix_bosses else bool(keep_bosses), bool(include_tutorial))
     ops = []
     if enemies:
         ops += _roster_transforms(*args)
+        ops += _sound_transforms(*args)
+        if mix_bosses and int(level):
+            ops += _mix_transforms(*args, treasures)
     if treasures:
         if _books(src) != _BOOKS["ba1"]:
             raise ValueError(
@@ -426,6 +545,11 @@ def cli(args):
         help="also shuffle each chapter's boss slot (cutscene bosses stay put)",
     )
     ap.add_argument(
+        "--mix-bosses",
+        action="store_true",
+        help="put bosses in the enemy pool, so any enemy can be anywhere (the survival fights stay put)",
+    )
+    ap.add_argument(
         "--balance-hp",
         type=int,
         default=0,
@@ -450,6 +574,7 @@ def cli(args):
         balance_xp=a.balance_xp,
         level=a.level,
         keep_bosses=not a.randomize_bosses,
+        mix_bosses=a.mix_bosses,
         include_tutorial=a.include_tutorial,
         enemies=not a.no_enemies,
     )

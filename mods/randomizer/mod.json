@@ -1,12 +1,12 @@
 {
   "id": "randomizer",
   "name": "Randomizer (enemies + treasures)",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "games": [
     "ba1",
     "ba2"
   ],
-  "description": "Reorders the enemies you fight, and optionally shuffles which treasure each boss drops, from a seed. `level` sets how far enemies travel (0-10): 0 = none, 1 = within each chapter, 2-5 = within each book (5 = fully random within it), 6-10 = across all books (10 = fully random everywhere). Cross-book shuffles (6-10) are riskier -- see the note. Bosses keep their slots by default (bosses that own a cutscene, and the multi-phase fights -- Hydra, Sphinx and Codex in BA1; Caterpillar, Monkey King, Dance Battle and The Machine in BA2 --, never move), BA1's Book 1 tutorial and BA2's Stuffy prologue are left untouched, and the same seed always produces the same game. An enemy that leaves its home chapter may fight without its own sounds.",
+  "description": "Reorders the enemies you fight, and optionally shuffles which treasure each boss drops, from a seed. `level` sets how far enemies travel (0-10): 0 = none, 1 = within each chapter, 2-5 = within each book (5 = fully random within it), 6-10 = across all books (10 = fully random everywhere). Cross-book shuffles (6-10) are riskier -- see the note. Bosses keep their slots by default (bosses that own a cutscene, and the multi-phase fights -- Hydra, Sphinx and Codex in BA1; Caterpillar, Monkey King, Dance Battle and The Machine in BA2 --, never move). With `mix_bosses` every boss except the multi-phase fights joins the enemy pool, so any enemy can end a chapter; the chapter keeps its treasure and its cutscene. BA1's Book 1 tutorial and BA2's Stuffy prologue are left untouched, and the same seed always produces the same game.",
   "author": "you",
   "apply_order": 60,
   "requires": [],
@@ -48,7 +48,14 @@
       "type": "bool",
       "label": "Keep bosses in their slots",
       "default": true,
-      "help": "Off = also shuffle bosses (the ones with cutscenes always stay put)."
+      "help": "Off = bosses trade places with each other (the ones with cutscenes stay put). Ignored when bosses can be anywhere."
+    },
+    {
+      "key": "mix_bosses",
+      "type": "bool",
+      "label": "Bosses can be anywhere",
+      "default": false,
+      "help": "Bosses join the enemy pool, so any enemy can end a chapter. Whoever is last gets the boss intro, the music and the chapter's treasure; story cutscenes still play. The fights with several heads stay put."
     },
     {
       "key": "include_tutorial",

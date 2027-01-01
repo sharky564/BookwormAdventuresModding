@@ -274,21 +274,36 @@ def pinned_names(books, bproto, rows):
     return out
 
 
+# Pinned by name only: volume 2's "Cat" scene belongs to the Caterpillar, not to Cat.
+NOT_OWNERS = {"Cat"}
+
+
+def _loads_owner(chunk, book, chapter, path):
+    """Whether Book.luc also loads `path` in that chapter (the randomizer's Cutscenes.lua)."""
+    want = {"b%dc%d" % (book, chapter), path}
+    return any(want <= {_s(v) for t, v in p.consts if t == "str"} for p in _walk(chunk))
+
+
 def check_rosters(load, vanilla, books=(1, 2, 3)):
     """Raise ValueError unless every book's composed rosters keep the invariant above.
     load(rel) / vanilla(rel) parse a script from the composed / original files."""
+    shared = None
     for b in books:
         rel_p, rel_b = "scripts/packs/Book%d.luc" % b, "scripts/books/Book%d.luc" % b
         vbooks = vanilla(rel_b)
         _, vbproto, vrows = book_slots(vanilla(rel_p), vbooks)
         home = {r[7]: r[0] for r in vrows}
+        paths = {r[7]: r[8] for r in vrows}
         try:
             _, _, rows = book_slots(load(rel_p), load(rel_b))
         except ValueError as e:
             raise ValueError("Book %d: %s" % (b, e))
         fights = {(r[7], r[0]) for r in rows}
         for name in sorted(pinned_names(vbooks, vbproto, vrows)):
-            if (name, home[name]) not in fights:
+            if (name, home[name]) not in fights and name not in NOT_OWNERS:
+                shared = shared or load("scripts/books/Book.luc")
+                if _loads_owner(shared, b, home[name], paths[name]):
+                    continue
                 raise ValueError(
                     "Book %d: %s left chapter %d, but that chapter's cutscene code "
                     "names it -- the game would crash there" % (b, name, home[name])

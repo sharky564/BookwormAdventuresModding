@@ -3,6 +3,7 @@ the rest run the modded game functions and need BWA_LUC_DIR = BA1's extracted sc
 BWA_LUC_DIR_BA2 = BA2's."""
 
 import os
+import re
 import sys
 
 import pytest
@@ -324,3 +325,131 @@ def test_ba2_randomizer_keeps_the_rosters_in_step():
     assert moved and not moved & (R._SURVIVAL | {"BigBadWolf", "Stuffy"})
     with pytest.raises(ValueError, match="BA1 only"):
         R.gen_transforms(root, treasures=True)
+
+
+@pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
+def test_moved_enemies_bring_their_sounds(scripts):
+    """Every sound of a moved enemy is loaded by its new chapter, and no id is declared twice."""
+    from bwakit.mods import randomizer as R
+
+    root = os.path.dirname(os.path.abspath(scripts))
+    args = (root, "7", 10, False, False)
+    ops, (moved, name2path) = R._sound_transforms(*args), R._moved(*args)
+    renamed = {o["file"]: o["names"] for o in ops if o["op"] == "rename_consts"}
+    lists = {o["file"].lower(): o["data"].decode("latin-1") for o in ops if o["op"] == "replace_file"}
+    home, where = {}, {}
+    for b in R._books(root):
+        for chapter, sounds in R._chapter_sounds(root, b)[1].items():
+            home.update(dict.fromkeys(sounds, (b, chapter)))
+        for group in lists["properties/book%d.xml" % b].split("<Resources ")[1:]:
+            chapter = re.match(r'id="Book\d+Chapter(\d+)"', group)
+            for new in re.findall(r'id="(MOVED_\w+)"', group):
+                assert "SOUND_" + new not in where
+                where["SOUND_" + new] = b, int(chapter.group(1))
+    assert where
+    for name, now, came, _ in moved:
+        rel = R._resolve(root, "scripts/%s.luc" % name2path[name])
+        if now[:2] != came[:2]:
+            for old, new in renamed.get(rel, {}).items():
+                assert home[old] == came[:2] and where[new] == now[:2]
+
+
+@pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
+def test_bosses_anywhere(scripts):
+    """Mixed in, every enemy still appears once, the survival fights stay, each chapter keeps
+    its treasure and its cutscene's art, and the other modes' seeds give what they always did."""
+    from bwakit.mods import randomizer as R
+
+    root = os.path.dirname(os.path.abspath(scripts))
+    args = (root, "7", 10, R.MIX, False)
+    per_book, orig, name2path = R._assign(*args)
+    now = {(b, i): s[7] for b in per_book for i, s in enumerate(per_book[b][4])}
+    assert sorted(now.values()) == sorted(orig.values())
+    assert all(now[k] == nm for k, nm in orig.items() if nm in R._SURVIVAL)
+    last = {k for k in now if per_book[k[0]][4][k[1]][2]}
+    bosses = {orig[k] for k in last}
+    assert any(now[k] not in bosses for k in last) and any(now[k] in bosses for k in set(now) - last)
+
+    ops = {o["source"]: o["names"] for o in R._mix_transforms(*args, False)}
+    awards = dict(x.split(" = :") for x in ops["BossTreasures.lua"]["TREASURES"].split(", "))
+    owners = dict(x.split(" = ") for x in ops["Cutscenes.lua"]["OWNERS"].split(", "))
+    for b, i in now:
+        key, was = "b%dc%d" % (b, per_book[b][4][i][0]), orig[(b, i)]
+        if now[(b, i)] != was and (b, i) in last:
+            assert key in awards
+        if now[(b, i)] != was and was in per_book[b][5] and was != "Cat":
+            assert owners[key] == '"%s"' % name2path[was]
+
+
+RANDOMIZER = os.path.join(ROOT, "mods", "randomizer")
+AWARD = """def BattleEngine = {};
+function BattleEngine:SetupEnemy(a, name, mid, final) {
+	def self.mEnemyPtr = {mTreasure = "own"};
+}
+"""
+
+
+@pytest.mark.parametrize("chapter,final,timed,treasure", [
+    (2, True, False, "the chapter's"), (2, False, False, None),
+    (3, True, False, "own"),  # its boss never moved
+    (2, False, True, "own"),  # the arena awards nothing and is left alone
+])
+def test_the_chapter_gives_its_treasure(tmp_path, chapter, final, timed, treasure):
+    prize = Table(new=lambda this: "the chapter's")
+    manager = Table(mSelectedBook=Table(mBookNum=1), GetSelectedChapter=lambda this: Table(mChapterNumber=chapter))
+    chunk = _chunk(tmp_path, AWARD)
+    X.apply_op(chunk, {"op": "append_script", "source": "BossTreasures.lua", "names": {"TREASURES": "b1c2 = :Prize"}},
+               RANDOMIZER)  # fmt: skip
+    vm = _vm(F.emit_popcap(chunk), gTimedMode=timed, Prize=prize, gBookManager=manager)
+    engine = vm.G.get("BattleEngine")
+    engine.get("SetupEnemy")(engine, False, "X", False, final)
+    assert engine.get("mEnemyPtr").get("mTreasure") == treasure
+
+
+def test_a_moved_enemys_animation_plays_the_copy_of_its_sound(tmp_path):
+    chunk = _chunk(tmp_path, "def PAMAnimator = {};\nfunction PAMAnimator.PAMListener(a, b, c) {\n\theard(c);\n}\n")
+    X.apply_op(chunk, {"op": "append_script", "source": "AnimationSounds.lua", "names": {"NAMES": 'OLD = "NEW"'}}, RANDOMIZER)
+    heard, loaded = [], {"OLD": None}
+    vm = _vm(F.emit_popcap(chunk), heard=heard.append, string=Table(upper=str.upper),
+             table=Table(contains=lambda t, k: k in loaded), gTimedMode=False)  # fmt: skip
+    listen = vm.G.get("PAMAnimator").get("PAMListener")
+    listen(1, "playsound", "OLD")  # its home chapter: the old name is loaded
+    loaded.clear()
+    listen(1, "playsound", "OLD")
+    listen(1, "playsound", "OTHER")
+    listen(1, "offset", "OLD")
+    assert heard == ["OLD", "NEW", "OTHER", "OLD"]
+
+
+def test_volume_2s_scramble_arrow_comes_down(tmp_path):
+    from test_bug_fixes import Profile
+
+    chunk = _chunk(tmp_path, "def BattleEngine = {};\nfunction BattleEngine:UpdateScrambleArrow() {\n\tran();\n}\n")
+    X.apply_op(chunk, {"op": "append_script", "source": "NoArrow.lua"}, os.path.join(ROOT, "mods", "enable_scramble"))
+    ran, profile = [], Profile(TutorialScrambleArrow=True)
+    vm = _vm(F.emit_popcap(chunk), ran=lambda: ran.append(1), profile=profile)
+    engine = vm.G.get("BattleEngine")
+    engine.get("UpdateScrambleArrow")(engine)
+    assert profile.s == {"TutorialScrambleArrow": False} and ran
+
+
+@pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
+def test_a_mixed_build_needs_its_cutscene_art(scripts, tmp_path):
+    """The build's roster check takes a mixed game, and refuses it without Cutscenes.lua."""
+    from bwakit.game import encounters as E
+    from bwakit.mods import randomizer as R
+
+    root = os.path.dirname(os.path.abspath(scripts))
+    vanilla = lambda rel: X.load_chunk(os.path.join(root, R._resolve(root, rel)))  # noqa: E731
+
+    def check(skip=()):
+        made = {}
+        for o in R.gen_transforms(root, seed="7", level=10, mix_bosses=True):
+            if o.get("source") not in skip and ("books/" in o["file"] or "packs/Book" in o["file"]) and "lua" not in o["op"]:
+                c = made.setdefault(o["file"].lower(), vanilla(o["file"]))
+                X.apply_op(c, o, RANDOMIZER)
+        E.check_rosters(lambda rel: made.get(rel.lower()) or vanilla(rel), vanilla, R._books(root))
+
+    check()
+    with pytest.raises(ValueError, match="cutscene"):
+        check(skip=("Cutscenes.lua",))

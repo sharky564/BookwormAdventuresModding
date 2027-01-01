@@ -1,12 +1,12 @@
 {
   "id": "bug_fixes",
   "name": "Bug Fixes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "games": [
     "ba1",
     "ba2"
   ],
-  "description": "Fixes bugs in the original games: quitting after killing a boss head no longer skips its turn, treasures that did nothing or less than they say now work as described, and the game frees the animations (and, in Volume 2, the music) it used to leak. The README lists every fix.",
+  "description": "Fixes bugs in the original games: quitting after killing a boss head no longer skips its turn, the Sphinx's answers are always on the board, treasures that did nothing or less than they say now work as described, and the game frees the animations (and, in Volume 2, the music) it used to leak. The README lists every fix.",
   "author": "you",
   "apply_order": 5,
   "requires": [],
@@ -69,6 +69,16 @@
           "CLASS": "HephaestusHammer",
           "WHEN": "true"
         }
+      },
+      {
+        "file": "scripts/creatures/Book2/SphinxPuzzle.luc",
+        "op": "append_script",
+        "source": "SphinxLetters.lua"
+      },
+      {
+        "file": "scripts/BattleEngine.luc",
+        "op": "append_script",
+        "source": "SphinxRefill.lua"
       }
     ],
     "ba2": [

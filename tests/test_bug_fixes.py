@@ -222,3 +222,63 @@ def test_every_script_goes_onto_the_real_game(tmp_path, game, var):
         added = sum(files.real(t["file"]) == rel for t in ts)
         old, new = (undump(open(p, "rb").read()) for p in (files.path(rel), tmp_path / rel))
         assert len(new.p) == len(old.p) + added and [q.code for q in new.p[:-added]] == [q.code for q in old.p]
+
+
+# ---- the Sphinx's letters ------------------------------------------------------------------
+
+SPHINX = """def SphinxPuzzle = {};
+function SphinxPuzzle:HasBeenCreated() {
+}
+"""
+
+
+def sphinx(tmp_path, old, new, word, shuffle=False):
+    """The board after BugFixLetters: `old` tiles stay, `new` ones may change."""
+    def tile(c):
+        t = Table(mLetter=c)
+        t.set("SetLetter", lambda this, x: this.set("mLetter", x))
+        return t
+
+    tiles = {i: tile(c) for i, c in enumerate(old + new)}
+
+    def find(s, c, start=0, plain=False):
+        i = s.find(c, start)
+        return None if i < 0 else i
+
+    def removeidx(t, i):
+        kept = [t.get(k) for k in range(len(t)) if k != i]
+        t.d = dict(enumerate(kept))
+
+    vm = patched(tmp_path, SPHINX, "SphinxLetters.lua", gTilesHigh=4, gTilesWide=4, gTileTable=Table(),
+                 gBoard=Table(GridGetTile=lambda this, x, y: y * 4 + x), sexy=Table(NextRand=lambda: 5),
+                 string=Table(find=find, sub=lambda s, a, n: s[a:a + n], len=len))
+    vm.G.get("table").set("removeidx", removeidx)
+    for i, t in tiles.items():
+        vm.G.get("gTileTable").set(i, t)
+    S = vm.G.get("SphinxPuzzle")
+    S.get("BugFixLetters")(S, word, Table(**{}) if not new else _array([tiles[len(old) + i] for i in range(len(new))]), shuffle)
+    return "".join(t.get("mLetter") for t in tiles.values())
+
+
+def _array(items):
+    t = Table()
+    for i, x in enumerate(items):
+        t.set(i, x)
+    return t
+
+
+@pytest.mark.parametrize("old,new,word,board", [
+    ("NONMKMOHATAY", "FNOA", "FIST", "NONMKMOHATAYFISA"),  # T is on an old tile; F is kept
+    ("OANNEWOOEUKH", "TTSO", "TRUTH", "OANNEWOOEUKHTTRO"),  # both Ts kept, only the R added
+    ("EGOUIOTHENEY", "LXWA", "WALL", "EGOUIOTHENEYLLWA"),  # a doubled letter counts twice
+    ("WATERXXXXXXX", "QZVJ", "WATER", "WATERXXXXXXXQZVJ"),  # nothing missing, nothing changed
+    ("XXXXXXXXXXXX", "QZVJ", "", "XXXXXXXXXXXXQZVJ"),  # after the last riddle
+    ("NIJJRJAEHDVA", "JJJJ", "TRUTH", "NIJJRJAEHDVATUTJ"),  # several added, one letter to a tile
+])
+def test_the_sphinx_keeps_letters_the_answer_needs(tmp_path, old, new, word, board):
+    assert sphinx(tmp_path, old, new, word) == board
+
+
+def test_the_sphinx_opening_deals_the_first_answer(tmp_path):
+    board = sphinx(tmp_path, "", "SXXXAEIOXXXXTTTT", "SKYWH", shuffle=True)
+    assert len(board) == 16 and set("SKYWH") <= set(board) and board[0] == "S"

@@ -541,6 +541,17 @@ def apply_op(chunk, op, mod_dir, ctx=None):
                 "patch_compare_all op%d %s==%r patched %d sites, expected %s"
                 % (op["opcode"], op["operand"], op["from"], n, want or "some")
             )
+    elif kind == "rename_consts":
+        # {old: new} for string constants, wherever the script uses them
+        names, seen = op["names"], set()
+        for p in (chunk, *chunk.protos):
+            for i, (t, v) in enumerate(p.consts):
+                old = _s(v) if t == "str" else None
+                if old in names:
+                    p.consts[i] = (t, names[old].encode() + b"\x00")
+                    seen.add(old)
+        if set(names) - seen:
+            raise ValueError("rename_consts: never used: %s" % ", ".join(sorted(set(names) - seen)))
     elif kind == "scale_health":
         scale_health(chunk, op["factor"])
     elif kind == "repoint_roster":

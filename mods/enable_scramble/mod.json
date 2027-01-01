@@ -1,156 +1,166 @@
 {
   "id": "enable_scramble",
   "name": "Scramble From The Start",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "games": [
-    "ba1"
+    "ba1",
+    "ba2"
   ],
-  "description": "Makes the scramble button visible and usable from chapter 1.1 by neutralizing every `chapter >= 4` gate that keeps it hidden or greyed out until Book 1 chapter 4: chapter load, between fights, after boss intros, after the attack tip, and when a stun ends or you purify. Scramble stays off during the scripted PLAY and first-treasure tutorials and turns on as soon as they finish. The Book 1 chapter 4 scramble lesson is skipped: it closes on its first frame the same way the game closes it (RestoreState, RemoveOverlayCallback, IntroDialogComplete) and unlocks the button.",
+  "description": "Makes the scramble button visible and usable from chapter 1.1 by neutralizing every `chapter >= 4` gate that keeps it hidden or greyed out until Book 1 chapter 4: chapter load, between fights, after boss intros, after the attack tip, and when a stun ends or you purify. Scramble stays off during the scripted PLAY and first-treasure tutorials and turns on as soon as they finish. The Book 1 chapter 4 scramble lesson is skipped: it closes on its first frame the same way the game closes it (RestoreState, RemoveOverlayCallback, IntroDialogComplete) and unlocks the button. Volume 2 unlocks Scramble in its prologue already; there the mod takes down the arrow that points at the button until you first scramble.",
   "author": "you",
   "apply_order": 24,
   "requires": [],
   "conflicts": [],
-  "transforms": [
-    {
-      "file": "scripts/books/Book.luc",
-      "op": "patch_compare_const",
-      "function": "Book:LoadChapterResources",
-      "opcode": 25,
-      "operand": "B",
-      "from": 4,
-      "to": 0
-    },
-    {
-      "file": "scripts/BattleEngine.luc",
-      "op": "patch_compare_all",
-      "opcode": 25,
-      "operand": "B",
-      "from": 4,
-      "to": 0,
-      "expect_count": 3
-    },
-    {
-      "file": "scripts/books/Book.luc",
-      "op": "patch_compare_const",
-      "function": "Book:LoadChapterResources",
-      "opcode": 24,
-      "operand": "C",
-      "from": 4,
-      "to": 0
-    },
-    {
-      "file": "scripts/creatures/CreatureBaseClass.luc",
-      "op": "patch_compare_all",
-      "opcode": 25,
-      "operand": "B",
-      "from": 4,
-      "to": 0,
-      "expect_count": 2
-    },
-    {
-      "file": "scripts/effects/StunEffect.luc",
-      "op": "patch_compare_all",
-      "opcode": 25,
-      "operand": "B",
-      "from": 4,
-      "to": 0,
-      "expect_count": 1
-    },
-    {
-      "file": "scripts/Tutorial.luc",
-      "op": "inject_self_global_calls",
-      "function": "Tutorial:Chap2TreasureUpdate",
-      "at_pc": 0,
-      "calls": [
-        {
-          "global": "gBoard",
-          "method": "SetScrambleDisabled",
-          "args": [
-            {
-              "bool": true
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "file": "scripts/Tutorial.luc",
-      "op": "inject_self_global_calls",
-      "function": "Tutorial:Chap4ScrambleUpdate",
-      "at_pc": 0,
-      "then_return": true,
-      "calls": [
-        {
-          "global": "gBoard",
-          "method": "ScrambleUseNormalForDisabled",
-          "args": [
-            {
-              "bool": false
-            }
-          ]
-        },
-        {
-          "global": "gBattleEngine",
-          "method": "RestoreState"
-        },
-        {
-          "global": "gBoard",
-          "method": "RemoveOverlayCallback",
-          "args": [
-            {
-              "str": "gBattleEngine:DrawOverlay"
-            }
-          ]
-        },
-        {
-          "global": "gBattleEngine",
-          "method": "IntroDialogComplete"
-        }
-      ]
-    },
-    {
-      "file": "scripts/BattleEngine.luc",
-      "op": "inject_self_global_calls",
-      "function": "BattleEngine:IntroDialogComplete",
-      "at_pc": 0,
-      "calls": [
-        {
-          "global": "gBoard",
-          "method": "SetScrambleDisabled",
-          "args": [
-            {
-              "bool": false
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "file": "scripts/IntroTutorial.luc",
-      "op": "inject_self_global_calls",
-      "function": "IntroTutorial:Update",
-      "at_pc": 206,
-      "expect": [
-        "GETGLOBAL",
-        "SELF",
-        "CALL",
-        "GETGLOBAL",
-        "SELF",
-        "LOADK",
-        "CALL",
-        "RETURN"
-      ],
-      "calls": [
-        {
-          "global": "gBoard",
-          "method": "SetScrambleDisabled",
-          "args": [
-            {
-              "bool": false
-            }
-          ]
-        }
-      ]
-    }
-  ]
+  "transforms": {
+    "ba1": [
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "patch_compare_const",
+        "function": "Book:LoadChapterResources",
+        "opcode": 25,
+        "operand": "B",
+        "from": 4,
+        "to": 0
+      },
+      {
+        "file": "scripts/BattleEngine.luc",
+        "op": "patch_compare_all",
+        "opcode": 25,
+        "operand": "B",
+        "from": 4,
+        "to": 0,
+        "expect_count": 3
+      },
+      {
+        "file": "scripts/books/Book.luc",
+        "op": "patch_compare_const",
+        "function": "Book:LoadChapterResources",
+        "opcode": 24,
+        "operand": "C",
+        "from": 4,
+        "to": 0
+      },
+      {
+        "file": "scripts/creatures/CreatureBaseClass.luc",
+        "op": "patch_compare_all",
+        "opcode": 25,
+        "operand": "B",
+        "from": 4,
+        "to": 0,
+        "expect_count": 2
+      },
+      {
+        "file": "scripts/effects/StunEffect.luc",
+        "op": "patch_compare_all",
+        "opcode": 25,
+        "operand": "B",
+        "from": 4,
+        "to": 0,
+        "expect_count": 1
+      },
+      {
+        "file": "scripts/Tutorial.luc",
+        "op": "inject_self_global_calls",
+        "function": "Tutorial:Chap2TreasureUpdate",
+        "at_pc": 0,
+        "calls": [
+          {
+            "global": "gBoard",
+            "method": "SetScrambleDisabled",
+            "args": [
+              {
+                "bool": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "file": "scripts/Tutorial.luc",
+        "op": "inject_self_global_calls",
+        "function": "Tutorial:Chap4ScrambleUpdate",
+        "at_pc": 0,
+        "then_return": true,
+        "calls": [
+          {
+            "global": "gBoard",
+            "method": "ScrambleUseNormalForDisabled",
+            "args": [
+              {
+                "bool": false
+              }
+            ]
+          },
+          {
+            "global": "gBattleEngine",
+            "method": "RestoreState"
+          },
+          {
+            "global": "gBoard",
+            "method": "RemoveOverlayCallback",
+            "args": [
+              {
+                "str": "gBattleEngine:DrawOverlay"
+              }
+            ]
+          },
+          {
+            "global": "gBattleEngine",
+            "method": "IntroDialogComplete"
+          }
+        ]
+      },
+      {
+        "file": "scripts/BattleEngine.luc",
+        "op": "inject_self_global_calls",
+        "function": "BattleEngine:IntroDialogComplete",
+        "at_pc": 0,
+        "calls": [
+          {
+            "global": "gBoard",
+            "method": "SetScrambleDisabled",
+            "args": [
+              {
+                "bool": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "file": "scripts/IntroTutorial.luc",
+        "op": "inject_self_global_calls",
+        "function": "IntroTutorial:Update",
+        "at_pc": 206,
+        "expect": [
+          "GETGLOBAL",
+          "SELF",
+          "CALL",
+          "GETGLOBAL",
+          "SELF",
+          "LOADK",
+          "CALL",
+          "RETURN"
+        ],
+        "calls": [
+          {
+            "global": "gBoard",
+            "method": "SetScrambleDisabled",
+            "args": [
+              {
+                "bool": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "ba2": [
+      {
+        "file": "scripts/BattleEngine.luc",
+        "op": "append_script",
+        "source": "NoArrow.lua"
+      }
+    ]
+  }
 }

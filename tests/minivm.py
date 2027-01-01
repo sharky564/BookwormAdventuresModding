@@ -153,6 +153,8 @@ class VM:
             elif op == 15:
                 x, y = rk(B), rk(C)
                 R[A] = int(x / y) if isinstance(x, int) and isinstance(y, int) else x / y
+            elif op == 17:
+                R[A] = rk(B) % rk(C)
             elif op == 18:
                 R[A] = -R[B]
             elif op == 19:

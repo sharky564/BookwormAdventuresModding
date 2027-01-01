@@ -64,15 +64,16 @@ never cumulatively, so you can't paint yourself into a corner.
 |**Bug Fixes**|Fixes bugs in the original games; see [the list](#what-bug-fixes-changes).|✅|✅|
 |**Custom / Expanded Dictionary**|Swap the word list - bundled ~300k words, or **point at your own `.txt`** (one word per line).|✅|✅|
 |**Late-Game Enemy HP Scaling**|Scales late-game enemy HP up by how far ahead their attack power is; `d` dials intensity.|✅|✅|
-|**Randomizer**|Shuffles which enemies you fight (and optionally each boss's treasure) from a seed. A **0–10** dial runs from within-chapter up to fully random; optional HP/XP rebalancing keeps moved enemies fair. Moved enemies can lose their own sounds. The treasure shuffle is BA1-only.|✅|✅|
+|**Randomizer**|Shuffles which enemies you fight (and optionally each boss's treasure) from a seed. A **0–10** dial runs from within-chapter up to fully random; optional HP/XP rebalancing keeps moved enemies fair. Moved enemies keep their own sounds. **Bosses can be anywhere** puts bosses in the same pool, so any enemy can end a chapter and get the boss intro; each chapter keeps its treasure and story scenes, and the multi-head fights stay put. The treasure shuffle is BA1-only.|✅|✅|
 |**Enemy Resistance Scaling**|Later enemies take progressively less damage.|✅|✅|
 |**Misunderstanding Rack**|Every rack always spells MISUNDERSTANDING (not in mini-games, the arena or BA2's Stuffy prologue). Needs **Skip Intro Tutorial**.|✅|✅|
 |**Disable Cutscene Dialog**|Skips the story dialog around fights. BA2 keeps the prologue, two lessons, and the talks on the map.|✅|✅|
 |**Skip Intro Tutorial**|Marks the intro tile tutorial done so chapter 1.1 (BA1) or the Stuffy prologue (BA2) is playable without it.|✅|✅|
 |**XP & Leveling From The Start**|Turns the level-up bar on from chapter 1.1.|✅|-|
-|**Gems / Potions / Scramble From The Start**|Unlock the special tile mechanics immediately.|✅|-|
+|**Gems / Potions From The Start**|Unlock the special tile mechanics immediately.|✅|-|
+|**Scramble From The Start**|Unlocks Scramble immediately. BA2 unlocks it in the prologue already; there this removes the arrow that points at the button until you first scramble.|✅|✅|
 
-BA2 already unlocks gems/potions/XP/scramble by default, so those mods are BA1-only.
+BA2 already unlocks gems, potions and XP by default, so those mods are BA1-only.
 
 The builder resolves compatibility for you: mods that touch different things stack
 automatically, and a genuine conflict is reported *before* it builds.
@@ -91,10 +92,14 @@ automatically, and a genuine conflict is reported *before* it builds.
 **Bookworm Adventures**
 
 - **Hephaestus' Hammer** now does its extra half heart of damage.
+- **Sphinx.** The first answer is now always on the board, and answering a riddle always deals
+  the letters for the next one. The game added the missing letters without checking which tiles
+  it replaced, so it could remove one letter of the answer to add another.
 
 **Volume 2**
 
-- **Adventure Replay** no longer starts a multi-head boss you have beaten at its last head.
+- **Adventure Replay** starts a multi-head boss at its first head. If you had already beaten that
+  boss, it used to start at its last one.
 - **Arena.** A word can no longer be sent while Lex is still attacking, to go off by itself
   when he is done or as the next boss starts.
 - **Prologue.** Stuffy always shuffles the tiles before the Scramble lesson. About 1 time in
