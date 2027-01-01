@@ -288,11 +288,11 @@ def _balance_xp_transforms(
     base = _base_mxp(src, name2path)
     ops = []
     for nm, now, came, was_here in moved:
-        expected = base.get(was_here)  # XP this slot normally awards
-        if not expected:
-            continue
+        # XP this slot normally awards. The first fights give 0, and whoever moves there must
+        # too; only Angry Ram works his out in the fight, to Lex's first point or nothing.
+        expected = base.get(was_here, 1)
         factor = max(lo, min(hi, (_power(src, *came) / _power(src, *now)) ** exp))
-        target = max(1, round(expected * factor))
+        target = max(1, round(expected * factor)) if expected else 0
         if target == base.get(nm):
             continue
         rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")

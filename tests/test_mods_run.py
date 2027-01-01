@@ -399,6 +399,31 @@ def test_moved_enemies_bring_their_sounds(scripts):
                 assert home[old] == came[:2] and where[new] == now[:2]
 
 
+@pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
+@pytest.mark.parametrize("seed", ["1", "42", "7"])
+def test_balanced_xp_fits_the_place(scripts, seed):
+    """Every fight gives about what that place normally does, 0 included, so Lex never levels
+    far ahead of the chapter he is in."""
+    from bwakit.mods import randomizer as R
+
+    root = os.path.dirname(os.path.abspath(scripts))
+    made = {
+        o["file"]: o["value"]
+        for o in R.gen_transforms(root, seed=seed, level=10, mix_bosses=True, balance_xp=2, mods=["skip_intro_tutorial"])
+        if o["op"] == "set_xp"
+    }
+    per_book, orig, name2path = R._assign(root, seed, 10, R.MIX, True)
+    own, usual, now = R._base_mxp(root, name2path), 0, 0
+    for b in per_book:
+        for i, s in enumerate(per_book[b][4]):
+            place = own.get(orig[(b, i)], 1)
+            given = made.get(R._resolve(root, "scripts/%s.luc" % name2path[s[7]]), own.get(s[7], 1))
+            if s[7] != orig[(b, i)]:
+                assert abs(given - place) <= 0.3 * place + 0.5, (b, s[0], s[7])
+            usual, now = usual + place, now + given
+            assert now <= 1.3 * usual + 2, (b, s[0])
+
+
 @needs_game
 @pytest.mark.parametrize("skipped", [False, True])
 def test_chapter_1_is_shuffled_once_its_lesson_is_skipped(skipped):
