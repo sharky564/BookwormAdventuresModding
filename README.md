@@ -154,6 +154,11 @@ the pristine template, so a new selection is just another `build`.
 
 Add `-h` to any of them for the options.
 
+The save tool can only write plain and gem tiles. Changing the rack with `import` rewrites all
+16 tiles, so if any are locked, poisoned or otherwise afflicted, it refuses until you set those
+to a gem or `none`. A gem tile that is also afflicted keeps only its gem. Edits that leave the
+rack alone keep every tile as it was.
+
 ## For developers / modders
 
 * [**ARCHITECTURE.md**](ARCHITECTURE.md) - the composable transform engine, the three mod
