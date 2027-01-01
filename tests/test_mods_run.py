@@ -580,6 +580,76 @@ def test_a_story_scene_waits_for_another_award(tmp_path, name, award_first):
     assert log == ([100, "scene", 255, "scene"] if award_first else [255, "scene"] * 3)
 
 
+BOSS = """def Boss = {};
+function Boss:new() {
+	return Boss:Init();
+}
+function Boss:Init() {
+	local t = PAMBasedEnemy:Init(12);
+	t.mXP = 20;
+	t.mName = "Boss";
+	return t;
+}
+"""
+
+
+@pytest.mark.parametrize("arena", [False, True])
+def test_a_balanced_boss_is_itself_in_the_arena(tmp_path, arena):
+    def base_init(this, health):
+        boss = Table(now=health, most=health)
+        boss.set("SetHealth", lambda b, now, most: (b.set("now", now), b.set("most", most)) and None)
+        return boss
+
+    rel = "scripts/Boss.luc"
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / rel).write_bytes(compile_source(BOSS))
+    scaling, randomizer = {"id": "a", "_dir": ""}, {"id": "b", "_dir": RANDOMIZER}
+    ops = [
+        (scaling, {"op": "scale_health", "factor": 3}),  # another mod's: the arena keeps it
+        (randomizer, {"op": "read_base_stats"}),
+        (randomizer, {"op": "append_script", "source": "ArenaStats.lua", "names": {"CLASS": "Boss"},
+                      "base_stats": True}),
+        (randomizer, {"op": "scale_health", "factor": 2}),
+        (randomizer, {"op": "set_xp", "value": 90}),
+    ]  # fmt: skip
+    # through the build's own step, which reorders ops
+    MB.stage_ops([(m, dict(o, file=rel)) for m, o in ops], MB.GameFiles(str(tmp_path)), str(tmp_path / "out"))
+    cls = _vm((tmp_path / "out" / rel).read_bytes(), PAMBasedEnemy=Table(Init=base_init), gTimedMode=arena).G.get("Boss")
+    boss = cls.get("new")(cls)
+    assert [boss.get(k) for k in ("now", "most", "mXP")] == ([36, 36, 20] if arena else [72, 72, 90])
+
+
+@pytest.mark.parametrize(
+    "scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)]
+)
+@pytest.mark.parametrize("mix", [False, True])
+def test_every_rebalanced_arena_boss_keeps_its_arena_stats(scripts, mix):
+    from bwakit.mods import randomizer as R
+
+    root = os.path.dirname(os.path.abspath(scripts))
+    arena = set()
+    for b in range(1, 7):
+        f = os.path.join(scripts, "packs", "BossList%d.luc" % b)
+        if os.path.exists(f):
+            arena |= {R.E._s(v) for p in X.load_chunk(f).protos for t, v in p.consts if t == "str"}
+    ops = R.gen_transforms(root, seed="1", level=3, keep_bosses=False, mix_bosses=mix, balance_hp=2, balance_xp=2)
+    kept, read, changed = {}, set(), set()
+    for o in ops:
+        if o["op"] == "read_base_stats":
+            assert o["file"] not in changed, "its numbers are read after they change"
+            read.add(o["file"])
+        elif o.get("base_stats"):
+            kept[o["file"]] = o["names"]["CLASS"]
+        elif o["op"] in ("scale_health", "set_xp"):
+            changed.add(o["file"])
+    bosses = {f for f in changed if os.path.basename(f)[:-4] in arena}
+    assert len(bosses) > 10 and bosses <= set(kept) == read
+    for f, name in kept.items():
+        c = X.load_chunk(os.path.join(root, f))
+        assert None not in X.base_stats(c), f
+        X.function_proto(c, name + ":new")
+
+
 def test_a_moved_enemys_animation_plays_the_copy_of_its_sound(tmp_path):
     chunk = _chunk(tmp_path, "def PAMAnimator = {};\nfunction PAMAnimator.PAMListener(a, b, c) {\n\theard(c);\n}\n")
     X.apply_op(chunk, {"op": "append_script", "source": "AnimationSounds.lua", "names": {"NAMES": 'OLD = "NEW"'}}, RANDOMIZER)

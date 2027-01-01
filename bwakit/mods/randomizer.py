@@ -300,6 +300,26 @@ def _balance_xp_transforms(
     return ops
 
 
+def _arena_transforms(src, seed, level, keep_bosses):
+    """Give each moved boss its own health and XP back in the arena, which uses the same
+    scripts. Goes before the balancing ops: it records the numbers they change."""
+    moved, name2path = _moved(src, seed, level, keep_bosses)
+    arena = set()
+    for b in _books(src):
+        chunk = T.parse_full("%s/%s" % (src, _resolve(src, "scripts/packs/BossList%d.luc" % b)))
+        arena |= {E._s(v) for p in chunk.protos for t, v in p.consts if t == "str"}
+    ops = []
+    for nm, *_ in moved:
+        if nm in arena:
+            rel = _resolve(src, "scripts/" + name2path[nm] + ".luc")
+            ops += [
+                {"op": "read_base_stats", "file": rel},
+                {"op": "append_script", "file": rel, "source": "ArenaStats.lua",
+                 "names": {"CLASS": nm}, "base_stats": True},
+            ]  # fmt: skip
+    return ops
+
+
 # ---- sounds -------------------------------------------------------------------------
 # A fight can only play the sounds its chapter loads (properties/Book{N}.xml) and the common
 # ones, so a moved enemy's own sounds are listed again in its new chapter. An id can be
@@ -558,6 +578,8 @@ def gen_transforms(
                     ("scripts/BookManager.luc", "CompanionWaits.lua"),
                 )
             ]
+    if enemies and (balance_hp or balance_xp):
+        ops += _arena_transforms(*args)
     if enemies and balance_hp:
         ops += _balance_transforms(*args, int(balance_hp))
     if enemies and balance_xp:

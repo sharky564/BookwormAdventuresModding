@@ -454,15 +454,27 @@ def scale_health(chunk, factor):
     return [r for p, pcs in hp_sites(chunk) for r in scale_loadks(p, pcs, factor)]
 
 
-def set_xp(chunk, value):
-    """Make every `t.mXP = <anything>` in the creature's Init award `value` instead (a
-    write inside `if gTimedMode` or from a register counts too)."""
-    p = init_proto(chunk)
-    hits = [
+def _xp_writes(p):
+    return [
         pc
         for pc, w in enumerate(p.code)
         if (w & 0x3F) in _SETTABLES and _kname(p, (w >> 15) & 0x1FF) == "mXP"
     ]
+
+
+def base_stats(chunk):
+    """(health, XP) a creature's Init gives it, as the script stands now."""
+    p = init_proto(chunk)
+    health = p.consts[(p.code[_call_loadks(p, "Init")[0]] >> 6) & 0x3FFFF][1]
+    c = (p.code[_xp_writes(p)[-1]] >> 6) & 0x1FF
+    return health, p.consts[c - 250][1]
+
+
+def set_xp(chunk, value):
+    """Make every `t.mXP = <anything>` in the creature's Init award `value` instead (a
+    write inside `if gTimedMode` or from a register counts too)."""
+    p = init_proto(chunk)
+    hits = _xp_writes(p)
     if not hits:
         raise ValueError("creature Init never sets mXP")
     for pc in hits:
@@ -496,7 +508,10 @@ def apply_op(chunk, op, mod_dir, ctx=None):
         append_bound_method(chunk, op["class"], op["method"], compile_popcap_method(src))
     elif kind == "append_script":
         src = os.path.join(mod_dir, op["source"])
-        append_script(chunk, compile_popcap_script(src, op.get("names")))
+        names = op.get("names")
+        if op.get("base_stats"):  # $HEALTH and $XP, as read_base_stats found them
+            names = dict(names or {}, **dict(zip(("HEALTH", "XP"), map(str, ctx["base_stats"]))))
+        append_script(chunk, compile_popcap_script(src, names))
     elif kind in (
         "inject_self_call",
         "inject_global_call",
@@ -552,6 +567,9 @@ def apply_op(chunk, op, mod_dir, ctx=None):
                     seen.add(old)
         if set(names) - seen:
             raise ValueError("rename_consts: never used: %s" % ", ".join(sorted(set(names) - seen)))
+    elif kind == "read_base_stats":
+        # A step of its own because scripts are appended after every scaling op has run.
+        ctx["base_stats"] = base_stats(chunk)
     elif kind == "scale_health":
         scale_health(chunk, op["factor"])
     elif kind == "repoint_roster":
