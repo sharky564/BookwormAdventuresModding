@@ -137,6 +137,8 @@ fails the build, naming the mod and the option.
 - **`scale_health`** `{factor}` / **`set_xp`** `{value}` - a creature's HP (its Init's
   `Init(hp)` argument, every constant `SetHealth`, and `BestiaryGetHealth`, so
   multi-phase bosses scale on every phase) / every `mXP` its Init assigns.
+- **`read_base_stats`** - notes a creature's HP and XP at that point, for an `append_script`
+  with `"base_stats": true` to use as `$HEALTH` and `$XP` (the randomizer's arena script).
 - **`repoint_global`** `{from, to}`, **`repoint_roster`** - the randomizer's treasure and
   roster edits. Each roster repoint carries the value it replaces and is checked.
 

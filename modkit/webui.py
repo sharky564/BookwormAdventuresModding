@@ -278,7 +278,15 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--browser", action="store_true", help="use the browser instead of an app window")
     ap.add_argument("--no-browser", action="store_true", help="only serve the page; open nothing")
+    ap.add_argument("--check", action="store_true", help="check that nothing is missing, then exit")
     a = ap.parse_args(argv)
+    if a.check:
+        try:
+            core.check_parts()
+        except Exception:  # an uncaught one would wait behind an error box
+            debuglog.record("the self-check failed")
+            sys.exit(1)
+        return
     serve(port=a.port, open_browser=not a.no_browser, window=not (a.browser or a.no_browser))
 
 

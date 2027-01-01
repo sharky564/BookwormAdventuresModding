@@ -30,7 +30,8 @@ build.bat            # Windows      -> dist\BookwormModBuilder.exe
 
 The flags bundle `mods/`, `modkit/static/`, and all of `bwakit` (code + its data files)
 into one file; `--windowed` means no console window appears. `pywebview` gives the app its own
-window; a build without it opens the browser instead.
+window; a build without it opens the browser instead. Both scripts finish by running the app
+with `--check`, which fails if the bundle lacks a module that a mod needs.
 
 ## 3. Run
 

@@ -5,7 +5,8 @@
 # bwa_mod_gui.py, modkit/, bwakit/ and mods/.
 set -e
 
-pyinstaller --onefile --name BookwormModBuilder \
+# As a module: the plain `pyinstaller` command can't see bwakit/ here and leaves parts out.
+python -m PyInstaller --onefile --name BookwormModBuilder \
   --add-data "mods:mods" \
   --add-data "modkit/static:modkit/static" \
   --add-data "bwakit/game/data:bwakit/game/data" \
@@ -13,4 +14,5 @@ pyinstaller --onefile --name BookwormModBuilder \
   --collect-submodules bwakit \
   bwa_mod_gui.py
 
+dist/BookwormModBuilder --check
 echo "Done -> dist/BookwormModBuilder"

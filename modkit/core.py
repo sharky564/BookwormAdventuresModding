@@ -11,6 +11,8 @@ import sys
 import json
 import shutil
 import contextlib
+import ctypes
+import importlib
 import subprocess
 import tempfile
 import hashlib
@@ -59,6 +61,15 @@ def mod_kind(m):
     if any(t.get("op") == "replace_file" for g in MB.mod_games(m) for t in MB.mod_transforms(m, g)):
         return "file-replace"
     return "code-inject"
+
+
+def check_parts():
+    """Load every module and mod the app can need; fails if the packaged app lacks one."""
+    for m in (MB.load_mod(os.path.join(catalog_dir(), c["id"])) for c in catalog()):
+        if m.get("builder"):
+            importlib.import_module(m["builder"])
+    for name in ("bwakit.poplua.compiler", "bwakit.poplua.codegen", "bwakit.popcap_pak_repack"):
+        importlib.import_module(name)
 
 
 def catalog(game=None):
@@ -459,6 +470,23 @@ def build(ids, overrides=None, log=None):
     return {"out": out, "order": r["mods"], "files": len(r["files"])}
 
 
+@contextlib.contextmanager
+def _default_dll_search():
+    """The packaged app points Windows' DLL search at its own files, and programs it starts
+    inherit that. The game then can't find bass.dll: its real program runs from another
+    folder and finds the DLL through the current directory, which that setting turns off."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    if not (bundle and sys.platform.startswith("win")):
+        yield
+        return
+    set_dir = ctypes.windll.kernel32.SetDllDirectoryW
+    set_dir(None)
+    try:
+        yield
+    finally:
+        set_dir(ctypes.c_wchar_p(bundle))
+
+
 def launch():
     st = load_state()
     exe = st.get("exe")
@@ -471,10 +499,11 @@ def launch():
         # "Can't find bass.dll" even though it sits next to the exe. os.startfile can't set
         # cwd on older Pythons, so use Popen; fall back to os.startfile if that's refused
         # (e.g. an exe that demands elevation).
-        try:
-            subprocess.Popen([path], cwd=st["modded_dir"])
-        except OSError:
-            os.startfile(path)  # noqa
+        with _default_dll_search():
+            try:
+                subprocess.Popen([path], cwd=st["modded_dir"])
+            except OSError:
+                os.startfile(path)  # noqa
         return {"path": path, "launched": True}
     if shutil.which("wine"):
         subprocess.Popen(["wine", path], cwd=st["modded_dir"])
