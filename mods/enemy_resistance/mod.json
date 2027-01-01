@@ -6,7 +6,7 @@
     "ba1",
     "ba2"
   ],
-  "description": "Later-book enemies take progressively less damage, scaling with their global enemy index. The first full book (Book 1 in BA1, Books 0 and 4 in BA2) is unaffected.",
+  "description": "Enemies take less damage as the game goes on. The first full book is unchanged.",
   "author": "you",
   "apply_order": 30,
   "requires": [],

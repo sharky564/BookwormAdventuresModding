@@ -5,7 +5,7 @@
   "games": [
     "ba1"
   ],
-  "description": "Sets the AllowGems profile flag true as each chapter loads, so gem tiles appear from chapter 1.1 instead of being unlocked partway through Book 1.",
+  "description": "Gem tiles appear from chapter 1.1.",
   "author": "you",
   "apply_order": 22,
   "requires": [],

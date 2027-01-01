@@ -6,7 +6,7 @@
     "ba1",
     "ba2"
   ],
-  "description": "Makes the scramble button visible and usable from chapter 1.1 by neutralizing every `chapter >= 4` gate that keeps it hidden or greyed out until Book 1 chapter 4: chapter load, between fights, after boss intros, after the attack tip, and when a stun ends or you purify. Scramble stays off during the scripted PLAY and first-treasure tutorials and turns on as soon as they finish. The Book 1 chapter 4 scramble lesson is skipped: it closes on its first frame the same way the game closes it (RestoreState, RemoveOverlayCallback, IntroDialogComplete) and unlocks the button. Volume 2 unlocks Scramble in its prologue already; there the mod takes down the arrow that points at the button until you first scramble.",
+  "description": "Use Scramble from chapter 1.1. In BA2, which already has it, this removes the arrow pointing at the button.",
   "author": "you",
   "apply_order": 24,
   "requires": [],

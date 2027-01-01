@@ -378,7 +378,7 @@ def test_moved_enemies_bring_their_sounds(scripts):
     from bwakit.mods import randomizer as R
 
     root = os.path.dirname(os.path.abspath(scripts))
-    args = (root, "7", 10, False, False)
+    args = (root, "7", 10, False)
     ops, (moved, name2path) = R._sound_transforms(*args), R._moved(*args)
     renamed = {o["file"]: o["names"] for o in ops if o["op"] == "rename_consts"}
     lists = {o["file"].lower(): o["data"].decode("latin-1") for o in ops if o["op"] == "replace_file"}
@@ -406,7 +406,7 @@ def test_bosses_anywhere(scripts):
     from bwakit.mods import randomizer as R
 
     root = os.path.dirname(os.path.abspath(scripts))
-    args = (root, "7", 10, R.MIX, False)
+    args = (root, "7", 10, R.MIX)
     per_book, orig, name2path = R._assign(*args)
     now = {(b, i): s[7] for b in per_book for i, s in enumerate(per_book[b][4])}
     assert sorted(now.values()) == sorted(orig.values())

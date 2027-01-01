@@ -6,7 +6,7 @@
     "ba1",
     "ba2"
   ],
-  "description": "BA1: Skips the conversation-panel cutscenes that play between fights, before bosses, and after victories. (1) Book:HasPanCompleteDialog and Book:HasVictoryCompleteDialog return false, so the game takes its own 'already seen' path; (2) the per-book story handlers Book{1,2,3}:OnVictoryComplete and OnPanComplete, which open panels directly, return early; (3) Book 2 and 3's chapter-intro dialogs are skipped, and those books report having none (HasInitialTileDialog), so the chapter's first enemy starts by itself instead of waiting for a dialog that never closes. Skipping these handlers also skips Book 1's three potion arrow hints (chapters 3, 4 and 5) and the animated end-of-chapter scenes. NOT removed: Book 1's once-per-chapter intro tutorials (chapter 6's is the only thing that unlocks gems), the inter-book story scenes and in-battle word-bubble taunts. Because this skips the conversation that normally unlocks the level-up bar, it also sets AllowXPBar from the start (same effect as enable_xp). BA2: skips the chapter-intro, before-boss and after-victory conversations and cutscenes in Books 4, 5 and 6. Kept: the Stuffy prologue, Book 4 chapter 2's treasure lesson and chapter 8's free Rainbow tile, the map-screen conversations between chapters (one of them teaches the Rainbow Gem) and the between-book films.",
+  "description": "Skips the story dialog and cutscenes around fights. In BA1, Lex can also level up from the start.",
   "author": "you",
   "apply_order": 26,
   "requires": [],

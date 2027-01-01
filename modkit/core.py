@@ -72,7 +72,7 @@ def catalog(game=None):
                 continue
             m["_kind"] = mod_kind(m)
             out.append(m)
-    return out
+    return sorted(out, key=lambda m: m["name"].lower())
 
 
 def plan(ids):

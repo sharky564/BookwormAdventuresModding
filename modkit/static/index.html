@@ -34,8 +34,6 @@
   .mod input{margin-top:3px;width:17px;height:17px;accent-color:var(--accent)}
   .mod .name{font-weight:620}
   .mod .desc{color:var(--muted);font-size:13.5px;margin-top:2px}
-  .mod .note{margin-top:6px;font-size:12.5px;color:var(--warn-tx);
-             background:var(--warn-bg);border:1px solid var(--warn-bd);border-radius:7px;padding:5px 8px}
   .pill{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;
         vertical-align:middle;margin-left:8px;color:#fff}
   .pill.codeinject{background:var(--accent)} .pill.filereplace{background:var(--accent2)}
@@ -83,36 +81,14 @@
   <div class="wrap" id="app"></div>
 
 <script>
+// A sample of the catalog, for opening this file without the server.
 const PREVIEW_MODS = [
-  {id:"dictionary_swap",name:"Expanded Dictionary (299,768 words)",kind:"file-replace",apply_order:10,
-   requires:[],conflicts:[],compat_note:"",
-   description:"Replaces the ~167k-word dictionary with a larger 299,768-word list, so many more words are accepted."},
-  {id:"skip_intro_tutorial",name:"Skip Intro Tutorial",kind:"code-inject",apply_order:20,
-   requires:[],conflicts:[],compat_note:"",
-   description:"Marks the PLAY tutorial complete so chapter 1.1 stays playable even when a rack mod removes its tiles."},
-  {id:"enemy_resistance",name:"Enemy Resistance Scaling",kind:"code-inject",apply_order:30,
-   requires:[],conflicts:[],compat_note:"",
-   description:"Later-book enemies take progressively less damage, scaling with their global enemy index. Book 1 untouched."},
-  {id:"enemy_hp_scaling",name:"Late-Game Enemy HP Scaling",kind:"builder",apply_order:40,
-   requires:[],conflicts:[],
-   compat_note:"Stacks in effect with enemy_resistance: both harden the late game. Fine together, just harder.",
-   description:"Scales Book 2-3 enemy HP up by excess attack-power above end-of-Book-1. Sphinx (2.4) and Codex (3.10) phases included."},
-  {id:"misunderstanding_rack",name:"Misunderstanding Rack",kind:"code-inject",apply_order:50,
-   requires:[],conflicts:[],compat_note:"",
-   description:"Every rack always spells MISUNDERSTANDING, in every chapter. Pair with skip_intro_tutorial."},
-  {id:"randomizer",name:"Randomizer (enemies + treasures)",kind:"builder",apply_order:60,
-   requires:[],conflicts:[],
-   compat_note:"Composes with the other mods. enemy_hp_scaling scales each enemy by its home slot, not the slot the shuffle moves it to.",
-   description:"Shuffles which enemies appear and which treasures are awarded, from a seed. Bosses keep their slots; same seed = same game.",
-   param_spec:[{key:"seed",type:"text",label:"Seed",default:"1",help:"Any text or number. Share a seed to share the exact same game."},
-               {key:"level",type:"int",label:"Shuffle amount (0-10)",default:3,help:"0=none, 1=within chapter, 2-5=within book (2 stays near, 5=fully random within book), 6-10=across books (10=fully random). Higher=more random; lower keeps local difficulty."},
-               {key:"enemies",type:"bool",label:"Randomize enemy order",default:true},
-               {key:"treasures",type:"bool",label:"Randomize treasure awards",default:false,help:"Shuffled across the whole game. An upgrade never comes before the treasure it replaces, and BA2\u2019s treasure screen can always be completed."},
-               {key:"keep_bosses",type:"bool",label:"Keep bosses in their slots",default:true,help:"Off = bosses trade places with each other (the ones with cutscenes stay put). Ignored when bosses can be anywhere."},
-               {key:"mix_bosses",type:"bool",label:"Bosses can be anywhere",default:false,help:"Bosses join the enemy pool, so any enemy can end a chapter. The fights with several heads stay put."},
-               {key:"include_tutorial",type:"bool",label:"Include chapter 1.1 (tutorial)",default:false,help:"Use with enable_gems/potions/scramble + skip_intro_tutorial."},
-               {key:"balance_hp",type:"int",label:"Balance moved-enemy HP (0-3)",default:0,help:"0=off,1=gentle,2=match,3=harsh. Rescales a moved enemy\u2019s HP toward its new slot\u2019s difficulty."},
-               {key:"balance_xp",type:"int",label:"Balance moved-enemy XP (0-3)",default:0,help:"0=off,1=gentle,2=match,3=harsh. Sets a moved enemy\u2019s XP toward what the slot normally gives, +small buff for tougher / nerf for easier."}]},
+  {"id": "dictionary_swap", "name": "Custom / Expanded Dictionary", "kind": "builder", "apply_order": 10, "requires": [], "conflicts": [], "compat_note": "", "description": "Play with a bigger word list (about 300,000 words), or your own.", "param_spec": [{"key": "wordlist", "type": "text", "label": "Word list file (optional)", "default": "", "help": "Full path to a text file with one word per line. Leave blank for the built-in list."}, {"key": "gate", "type": "bool", "label": "Apply 3-16 letter length limit", "default": true, "help": "The game only accepts words of 3-16 letters. Leave this on."}]},
+  {"id": "enemy_resistance", "name": "Enemy Resistance Scaling", "kind": "code-inject", "apply_order": 30, "requires": [], "conflicts": [], "compat_note": "", "description": "Enemies take less damage as the game goes on. The first full book is unchanged."},
+  {"id": "enemy_hp_scaling", "name": "Late-Game Enemy HP Scaling", "kind": "builder", "apply_order": 40, "requires": [], "conflicts": [], "compat_note": "", "description": "Enemies have more HP as the game goes on. The first full book is unchanged.", "param_spec": [{"key": "d", "type": "float", "label": "Strength", "default": 0.6, "help": "Higher is harder. For BA2, try 1.2."}]},
+  {"id": "misunderstanding_rack", "name": "Misunderstanding Rack", "kind": "code-inject", "apply_order": 50, "requires": ["skip_intro_tutorial"], "conflicts": [], "compat_note": "", "description": "Every rack spells MISUNDERSTANDING. Needs Skip Intro Tutorial."},
+  {"id": "randomizer", "name": "Randomizer (enemies + treasures)", "kind": "builder", "apply_order": 60, "requires": [], "conflicts": [], "compat_note": "Late-Game Enemy HP Scaling goes by where an enemy normally appears, not where the Randomizer puts it.", "description": "Shuffles the enemies and treasures. The same seed always gives the same game.", "param_spec": [{"key": "seed", "type": "text", "label": "Seed", "default": "1", "help": "Any text or number."}, {"key": "level", "type": "int", "label": "Shuffle amount (0-10)", "default": 3, "help": "1: within a chapter. 2-5: within a book. 6-10: across all books. Higher is more random.", "min": 0, "max": 10}, {"key": "enemies", "type": "bool", "label": "Randomize enemy order", "default": true}, {"key": "treasures", "type": "bool", "label": "Randomize treasure awards", "default": true, "help": "Treasures can turn up in any book, but an upgrade never comes before the one it replaces."}, {"key": "keep_bosses", "type": "bool", "label": "Keep bosses in their slots", "default": false, "help": "Ignored if bosses can be anywhere."}, {"key": "mix_bosses", "type": "bool", "label": "Bosses can be anywhere", "default": true, "help": "Any enemy can end a chapter. Survival battles stay where they are."}, {"key": "balance_hp", "type": "int", "label": "Balance moved-enemy HP (0-3)", "default": 2, "help": "Fits an enemy's HP to where it ends up. 0: off. 3: harshest.", "min": 0, "max": 3}, {"key": "balance_xp", "type": "int", "label": "Balance moved-enemy XP (0-3)", "default": 2, "help": "Fits an enemy's XP to where it ends up. 0: off. 3: strongest.", "min": 0, "max": 3}]},
+  {"id": "skip_intro_tutorial", "name": "Skip Intro Tutorial", "kind": "code-inject", "apply_order": 20, "requires": [], "conflicts": [], "compat_note": "", "description": "Skips the first lesson, where you have to spell PLAY."},
 ];
 
 let MODS = [], SELECTED = new Set(), PREVIEW = false, OVERRIDES = {};
@@ -175,7 +151,6 @@ function mainView(status){
     const body=el("div");
     body.append(el("div","name",`${m.name}<span class="pill ${pillClass(m.kind)}">${m.kind}</span>`));
     body.append(el("div","desc",m.description));
-    if(m.compat_note) body.append(el("div","note",m.compat_note));
     row.append(cb,body); list.append(row);
     // editable params (e.g. randomizer seed/toggles): a sibling panel so its inputs
     // never toggle the mod checkbox; shown only while the mod is selected.
@@ -237,9 +212,8 @@ function setupView(status){
   card.append(el("h2",null,"Set up"));
   const body=el("div","body");
   body.innerHTML=
-    `<p>Point this at your <b>Bookworm Adventures Deluxe</b> folder. It's duplicated to a sibling
-       "… Modded" folder, the original <code>main.pak</code> is backed up and hashed as the build
-       template, and the copy's game files are unpacked once. Your original install is never touched.</p>
+    `<p>Choose your <b>Bookworm Adventures</b> folder (either game). Mods go into a copy of it, so your
+       original game is never changed.</p>
      <label>Game folder</label>
      <div class="pick"><input type="text" id="game" placeholder="C:\\Program Files (x86)\\…\\Bookworm Adventures Deluxe"><button class="btn browse" data-for="game" hidden>Browse…</button></div>
      <div class="hint">The folder that contains <code>main.pak</code> and the game's .exe.</div>

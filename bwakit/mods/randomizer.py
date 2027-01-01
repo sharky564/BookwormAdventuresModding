@@ -103,12 +103,12 @@ _REACH_CH = {
 }  # sigma, in "chapters"
 
 
-def _eligible(per_book, b, s, include_tutorial, mix=False):
+def _eligible(per_book, b, s, mix=False):
     if s[7] in _SURVIVAL:
         return False
     if s[7] in per_book[b][5] and not mix:  # cutscene owners; see _mix_transforms
         return False
-    if (b, s[0]) == _TUTORIAL and not include_tutorial:
+    if (b, s[0]) == _TUTORIAL:
         return False
     return True
 
@@ -130,7 +130,7 @@ def _shuffle_members(per_book, members, seed, level, scopekey, sigma):
         per_book[b][4][i][7] = creatures[order[j]]
 
 
-def _assign(src, seed, level, keep_bosses, include_tutorial=False):
+def _assign(src, seed, level, keep_bosses):
     """Deterministic creature->slot assignment (no file writes). Returns
     (per_book, orig, name2path). `level` is the 0-10 shuffle scale (see _REACH_CH); shared by
     _roster_transforms and the HP/XP balancers so all three use the same permutation."""
@@ -161,7 +161,7 @@ def _assign(src, seed, level, keep_bosses, include_tutorial=False):
             (b, i)
             for b in scope
             for i, s in enumerate(per_book[b][4])
-            if (mix or s[2] == boss) and _eligible(per_book, b, s, include_tutorial, mix)
+            if (mix or s[2] == boss) and _eligible(per_book, b, s, mix)
         ]
 
     # --- non-boss enemies ---
@@ -212,10 +212,10 @@ def _ba2_power(src):
     return _ba2_power_by_chapter(src)[0]
 
 
-def _moved(src, seed, level, keep_bosses, include_tutorial):
+def _moved(src, seed, level, keep_bosses):
     """[(name, (book, chapter, stage) it now fights at, (book, chapter, stage) it came
     from, name that originally sat in its new slot)] for every creature that moved."""
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses)
     home = {}
     for b in per_book:
         for i, s in enumerate(per_book[b][4]):
@@ -230,14 +230,14 @@ def _moved(src, seed, level, keep_bosses, include_tutorial):
     return out, name2path
 
 
-def _balance_transforms(src, seed, level, keep_bosses, include_tutorial, balance_level):
+def _balance_transforms(src, seed, level, keep_bosses, balance_level):
     """Emit `scale_health` ops that rescale each MOVED creature's HP by the ratio of Lex's
     damage where it now sits vs. where it normally sits, shaped by the chosen difficulty.
     Uses the same permutation as the roster shuffle."""
     if balance_level not in _BALANCE:
         return []
     exp, lo, hi = _BALANCE[balance_level]
-    moved, name2path = _moved(src, seed, level, keep_bosses, include_tutorial)
+    moved, name2path = _moved(src, seed, level, keep_bosses)
     ops = []
     for nm, now, came, _ in moved:
         factor = max(lo, min(hi, (_power(src, *now) / _power(src, *came)) ** exp))
@@ -276,7 +276,7 @@ def _base_mxp(src, name2path):
 
 
 def _balance_xp_transforms(
-    src, seed, level, keep_bosses, include_tutorial, balance_xp_level
+    src, seed, level, keep_bosses, balance_xp_level
 ):
     """Emit `set_xp` ops: set each MOVED creature's awarded XP to ~what its new slot normally
     gives, scaled by the power ratio between where it came from and where it now sits (a small
@@ -284,7 +284,7 @@ def _balance_xp_transforms(
     if balance_xp_level not in _BALANCE_XP:
         return []
     exp, lo, hi = _BALANCE_XP[balance_xp_level]
-    moved, name2path = _moved(src, seed, level, keep_bosses, include_tutorial)
+    moved, name2path = _moved(src, seed, level, keep_bosses)
     base = _base_mxp(src, name2path)
     ops = []
     for nm, now, came, was_here in moved:
@@ -324,9 +324,9 @@ def _chapter_sounds(src, b):
     return text, out
 
 
-def _sound_transforms(src, seed, level, keep_bosses, include_tutorial):
+def _sound_transforms(src, seed, level, keep_bosses):
     """Load each moved enemy's own sounds in the chapter it moved to."""
-    moved, name2path = _moved(src, seed, level, keep_bosses, include_tutorial)
+    moved, name2path = _moved(src, seed, level, keep_bosses)
     lists = {b: _chapter_sounds(src, b) for b in _books(src)}
     ops, added, arena, animated = [], {}, {}, {}
     for nm, now, came, _ in moved:
@@ -434,15 +434,15 @@ def _boss_awards(src):
     return awards
 
 
-def _treasure_plan(src, seed, include_tutorial=False):
+def _treasure_plan(src, seed):
     """{boss_script_relpath: (old_treasure, new_treasure)} for bosses whose award changed,
     shuffled across the whole game (every book's treasures load when the game starts), with a
     treasure always before its upgrade. The tutorial boss keeps its award (1.2's lesson names
-    it) unless the tutorial is in play."""
+    it)."""
     bosses = [
         (rel, award)
         for at, rel, award in _boss_awards(src)
-        if at != _TUTORIAL or include_tutorial
+        if at != _TUTORIAL
     ]
     rng = random.Random("%s:treasures" % seed)
     news = [o for _, o in bosses]
@@ -461,12 +461,12 @@ def _treasure_plan(src, seed, include_tutorial=False):
     }
 
 
-def _roster_transforms(src, seed, level, keep_bosses, include_tutorial):
+def _roster_transforms(src, seed, level, keep_bosses):
     """The roster shuffle as composable ops: one repoint_roster per book for books/ (bare
     AddEnemy names) and one for packs/ (full preload paths, same slots). Each repoint
     carries the value it replaces, so a moved pc fails the build instead of editing a
     stranger."""
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses)
     ops = []
     for b in per_book:
         packs, books, pproto, bproto, slots, _ = per_book[b]
@@ -492,12 +492,12 @@ def _roster_transforms(src, seed, level, keep_bosses, include_tutorial):
     return ops
 
 
-def _mix_transforms(src, seed, level, keep_bosses, include_tutorial, treasures):
+def _mix_transforms(src, seed, level, keep_bosses, treasures):
     """What the games tie to a chapter's usual boss and not to its last place: the treasure
     and the art of the story cutscenes. (The boss intro and music go by place already.)"""
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, include_tutorial)
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses)
     tnames = _treasure_names(src)
-    plan = _treasure_plan(src, seed, include_tutorial) if treasures else {}
+    plan = _treasure_plan(src, seed) if treasures else {}
     awards, owners = [], []
     for b in per_book:
         for i, s in enumerate(per_book[b][4]):
@@ -531,14 +531,13 @@ def gen_transforms(
     level=2,
     keep_bosses=True,
     mix_bosses=False,
-    include_tutorial=False,
     enemies=True,
     **_,
 ):
     """Composable transforms (applied in the build's compose pass, so they stack with other
     mods): roster shuffle + optional treasure shuffle + optional HP/XP balancing, all from one
     deterministic permutation."""
-    args = (src, seed, int(level), MIX if mix_bosses else bool(keep_bosses), bool(include_tutorial))
+    args = (src, seed, int(level), MIX if mix_bosses else bool(keep_bosses))
     ops = []
     if enemies:
         ops += _roster_transforms(*args)
@@ -548,7 +547,7 @@ def gen_transforms(
     if treasures:
         ops += [
             {"op": "repoint_global", "file": rel, "from": old, "to": new}
-            for rel, (old, new) in sorted(_treasure_plan(src, seed, include_tutorial).items())
+            for rel, (old, new) in sorted(_treasure_plan(src, seed).items())
         ]
         if _books(src) == _BOOKS["ba2"]:
             ops += [
@@ -591,11 +590,6 @@ def cli(args):
         "--treasures", action="store_true", help="also shuffle treasure awards"
     )
     ap.add_argument(
-        "--include-tutorial",
-        action="store_true",
-        help="also shuffle the Book 1 tutorial (1.1); use with the mechanic mods",
-    )
-    ap.add_argument(
         "--randomize-bosses",
         action="store_true",
         help="also shuffle each chapter's boss slot (cutscene bosses stay put)",
@@ -631,7 +625,6 @@ def cli(args):
         level=a.level,
         keep_bosses=not a.randomize_bosses,
         mix_bosses=a.mix_bosses,
-        include_tutorial=a.include_tutorial,
         enemies=not a.no_enemies,
     )
     r = build_ops(a.base, a.src, ops, a.out, owner="randomizer")

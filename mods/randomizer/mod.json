@@ -1,17 +1,17 @@
 {
   "id": "randomizer",
   "name": "Randomizer (enemies + treasures)",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "games": [
     "ba1",
     "ba2"
   ],
-  "description": "Reorders the enemies you fight, and optionally shuffles which treasure each boss drops, from a seed. `level` sets how far enemies travel (0-10): 0 = none, 1 = within each chapter, 2-5 = within each book (5 = fully random within it), 6-10 = across all books (10 = fully random everywhere). Cross-book shuffles (6-10) are riskier -- see the note. Bosses keep their slots by default (bosses that own a cutscene, and the multi-phase fights -- Hydra, Sphinx and Codex in BA1; Caterpillar, Monkey King, Dance Battle and The Machine in BA2 --, never move). With `mix_bosses` every boss except the multi-phase fights joins the enemy pool, so any enemy can end a chapter; the chapter keeps its treasure and its cutscene. BA1's Book 1 tutorial and BA2's Stuffy prologue are left untouched, and the same seed always produces the same game.",
+  "description": "Shuffles the enemies and treasures. The same seed always gives the same game.",
   "author": "you",
   "apply_order": 60,
   "requires": [],
   "conflicts": [],
-  "compat_note": "Composes with the other mods. enemy_hp_scaling scales each enemy by its home slot, not the slot the shuffle moves it to. Cross-book levels (6-10) can still meet art a creature only loads in its home book -- playtest those seeds.",
+  "compat_note": "Late-Game Enemy HP Scaling goes by where an enemy normally appears, not where the Randomizer puts it.",
   "builder": "bwakit.mods.randomizer",
   "param_spec": [
     {
@@ -19,14 +19,14 @@
       "type": "text",
       "label": "Seed",
       "default": "1",
-      "help": "Any text or number. Share a seed to share the exact same game."
+      "help": "Any text or number."
     },
     {
       "key": "level",
       "type": "int",
       "label": "Shuffle amount (0-10)",
       "default": 3,
-      "help": "0=none, 1=within chapter, 2-5=within book (2 stays near, 5=fully random within book), 6-10=across books (10=fully random everywhere). Higher=more random; lower keeps local difficulty.",
+      "help": "1: within a chapter. 2-5: within a book. 6-10: across all books. Higher is more random.",
       "min": 0,
       "max": 10
     },
@@ -40,36 +40,29 @@
       "key": "treasures",
       "type": "bool",
       "label": "Randomize treasure awards",
-      "default": false,
-      "help": "Shuffled across the whole game. An upgrade never comes before the treasure it replaces, and BA2's treasure screen can always be completed."
+      "default": true,
+      "help": "Treasures can turn up in any book, but an upgrade never comes before the one it replaces."
     },
     {
       "key": "keep_bosses",
       "type": "bool",
       "label": "Keep bosses in their slots",
-      "default": true,
-      "help": "Off = bosses trade places with each other (the ones with cutscenes stay put). Ignored when bosses can be anywhere."
+      "default": false,
+      "help": "Ignored if bosses can be anywhere."
     },
     {
       "key": "mix_bosses",
       "type": "bool",
       "label": "Bosses can be anywhere",
-      "default": false,
-      "help": "Bosses join the enemy pool, so any enemy can end a chapter. Whoever is last gets the boss intro, the music and the chapter's treasure; story cutscenes still play. The fights with several heads stay put."
-    },
-    {
-      "key": "include_tutorial",
-      "type": "bool",
-      "label": "Include chapter 1.1 (tutorial)",
-      "default": false,
-      "help": "Use with enable_gems/potions/scramble + skip_intro_tutorial. BA1 only."
+      "default": true,
+      "help": "Any enemy can end a chapter. Survival battles stay where they are."
     },
     {
       "key": "balance_hp",
       "type": "int",
       "label": "Balance moved-enemy HP (0-3)",
-      "default": 0,
-      "help": "0=off,1=gentle,2=match,3=harsh. Rescales a moved enemy's HP toward the difficulty of its new slot.",
+      "default": 2,
+      "help": "Fits an enemy's HP to where it ends up. 0: off. 3: harshest.",
       "min": 0,
       "max": 3
     },
@@ -77,8 +70,8 @@
       "key": "balance_xp",
       "type": "int",
       "label": "Balance moved-enemy XP (0-3)",
-      "default": 0,
-      "help": "0=off,1=gentle,2=match,3=harsh. Sets a moved enemy's XP toward what the slot normally gives, with a small buff for tougher-than-usual / nerf for easier.",
+      "default": 2,
+      "help": "Fits an enemy's XP to where it ends up. 0: off. 3: strongest.",
       "min": 0,
       "max": 3
     }

@@ -6,7 +6,7 @@
     "ba1",
     "ba2"
   ],
-  "description": "Fixes bugs in the original games: quitting after killing a boss head no longer skips its turn, the Sphinx's answers are always on the board, treasures that did nothing or less than they say now work as described, and the game frees the animations (and, in Volume 2, the music) it used to leak. The README lists every fix.",
+  "description": "Fixes bugs in the original games, like broken treasures and boss fights. The README has the full list.",
   "author": "you",
   "apply_order": 5,
   "requires": [],

@@ -6,7 +6,7 @@
     "ba1",
     "ba2"
   ],
-  "description": "Marks the PLAY tutorial complete (NeedsIntroTileHelp=false) before it can start, so chapter 1.1 (BA1) is playable even when a rack mod removes the P/L/A/Y tiles it requires. In BA2 it skips the same lesson at the start of the Stuffy prologue; Stuffy's later lessons still run.",
+  "description": "Skips the first lesson, where you have to spell PLAY.",
   "author": "you",
   "apply_order": 20,
   "requires": [],
