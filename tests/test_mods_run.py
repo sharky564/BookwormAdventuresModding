@@ -378,7 +378,7 @@ def test_moved_enemies_bring_their_sounds(scripts):
     from bwakit.mods import randomizer as R
 
     root = os.path.dirname(os.path.abspath(scripts))
-    args = (root, "7", 10, False)
+    args = (root, "7", 10, False, True)
     ops, (moved, name2path) = R._sound_transforms(*args), R._moved(*args)
     renamed = {o["file"]: o["names"] for o in ops if o["op"] == "rename_consts"}
     lists = {o["file"].lower(): o["data"].decode("latin-1") for o in ops if o["op"] == "replace_file"}
@@ -399,14 +399,32 @@ def test_moved_enemies_bring_their_sounds(scripts):
                 assert home[old] == came[:2] and where[new] == now[:2]
 
 
+@needs_game
+@pytest.mark.parametrize("skipped", [False, True])
+def test_chapter_1_is_shuffled_once_its_lesson_is_skipped(skipped):
+    """Through the build's own step, with the options the page starts with."""
+    root = os.path.dirname(os.path.abspath(GAME))
+    ids = ["randomizer"] + ["skip_intro_tutorial"] * skipped
+    mods = MB.resolve_order([MB.load_mod(os.path.join(ROOT, "mods", i)) for i in ids], "ba1")
+    was = {"TrojanSpearman", "TrojanWarrior", "WarHound", "TrojanCaptain", "Alexander", "Polydamas"}
+    old = {
+        r[3]
+        for _, o in MB.collect_ops(mods, root, "ba1", {"randomizer": {"level": 10}})
+        if o["op"] == "repoint_roster" and "/books/" in o["file"].lower()
+        for r in o["repoints"]
+    }
+    assert len(was & old) >= 5 if skipped else not was & old
+
+
+@pytest.mark.parametrize("chapter1", [False, True])
 @pytest.mark.parametrize("scripts", [pytest.param(GAME, marks=needs_game), pytest.param(GAME2, marks=needs_ba2)])
-def test_bosses_anywhere(scripts):
+def test_bosses_anywhere(scripts, chapter1):
     """Mixed in, every enemy still appears once, the survival fights stay, each chapter keeps
     its treasure and its cutscene's art, and the other modes' seeds give what they always did."""
     from bwakit.mods import randomizer as R
 
     root = os.path.dirname(os.path.abspath(scripts))
-    args = (root, "7", 10, R.MIX)
+    args = (root, "7", 10, R.MIX, chapter1)
     per_book, orig, name2path = R._assign(*args)
     now = {(b, i): s[7] for b in per_book for i, s in enumerate(per_book[b][4])}
     assert sorted(now.values()) == sorted(orig.values())

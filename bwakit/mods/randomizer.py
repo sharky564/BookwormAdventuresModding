@@ -24,7 +24,7 @@ from bwakit.game.power_table import POWER_TABLE
 
 # Shuffled books per game. BA2's Book 0 is one scripted fight (Stuffy), so it never takes part.
 _BOOKS = {"ba1": (1, 2, 3), "ba2": (4, 5, 6)}
-_TUTORIAL = (1, 1)  # (book, chapter) of BA1's scripted intro -- never shuffle
+_TUTORIAL = (1, 1)  # (book, chapter) of BA1's first lesson: shuffled only if that is skipped
 # Multi-phase/survival bosses have bespoke scripting, and art only their own chapter loads;
 # moving them desyncs it, so they stay put.
 _SURVIVAL = {
@@ -103,12 +103,12 @@ _REACH_CH = {
 }  # sigma, in "chapters"
 
 
-def _eligible(per_book, b, s, mix=False):
+def _eligible(per_book, b, s, mix=False, chapter1=False):
     if s[7] in _SURVIVAL:
         return False
     if s[7] in per_book[b][5] and not mix:  # cutscene owners; see _mix_transforms
         return False
-    if (b, s[0]) == _TUTORIAL:
+    if (b, s[0]) == _TUTORIAL and not chapter1:
         return False
     return True
 
@@ -130,7 +130,7 @@ def _shuffle_members(per_book, members, seed, level, scopekey, sigma):
         per_book[b][4][i][7] = creatures[order[j]]
 
 
-def _assign(src, seed, level, keep_bosses):
+def _assign(src, seed, level, keep_bosses, chapter1=False):
     """Deterministic creature->slot assignment (no file writes). Returns
     (per_book, orig, name2path). `level` is the 0-10 shuffle scale (see _REACH_CH); shared by
     _roster_transforms and the HP/XP balancers so all three use the same permutation."""
@@ -161,7 +161,7 @@ def _assign(src, seed, level, keep_bosses):
             (b, i)
             for b in scope
             for i, s in enumerate(per_book[b][4])
-            if (mix or s[2] == boss) and _eligible(per_book, b, s, mix)
+            if (mix or s[2] == boss) and _eligible(per_book, b, s, mix, chapter1)
         ]
 
     # --- non-boss enemies ---
@@ -212,10 +212,10 @@ def _ba2_power(src):
     return _ba2_power_by_chapter(src)[0]
 
 
-def _moved(src, seed, level, keep_bosses):
+def _moved(src, seed, level, keep_bosses, chapter1):
     """[(name, (book, chapter, stage) it now fights at, (book, chapter, stage) it came
     from, name that originally sat in its new slot)] for every creature that moved."""
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses)
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, chapter1)
     home = {}
     for b in per_book:
         for i, s in enumerate(per_book[b][4]):
@@ -230,14 +230,14 @@ def _moved(src, seed, level, keep_bosses):
     return out, name2path
 
 
-def _balance_transforms(src, seed, level, keep_bosses, balance_level):
+def _balance_transforms(src, seed, level, keep_bosses, chapter1, balance_level):
     """Emit `scale_health` ops that rescale each MOVED creature's HP by the ratio of Lex's
     damage where it now sits vs. where it normally sits, shaped by the chosen difficulty.
     Uses the same permutation as the roster shuffle."""
     if balance_level not in _BALANCE:
         return []
     exp, lo, hi = _BALANCE[balance_level]
-    moved, name2path = _moved(src, seed, level, keep_bosses)
+    moved, name2path = _moved(src, seed, level, keep_bosses, chapter1)
     ops = []
     for nm, now, came, _ in moved:
         factor = max(lo, min(hi, (_power(src, *now) / _power(src, *came)) ** exp))
@@ -276,7 +276,7 @@ def _base_mxp(src, name2path):
 
 
 def _balance_xp_transforms(
-    src, seed, level, keep_bosses, balance_xp_level
+    src, seed, level, keep_bosses, chapter1, balance_xp_level
 ):
     """Emit `set_xp` ops: set each MOVED creature's awarded XP to ~what its new slot normally
     gives, scaled by the power ratio between where it came from and where it now sits (a small
@@ -284,7 +284,7 @@ def _balance_xp_transforms(
     if balance_xp_level not in _BALANCE_XP:
         return []
     exp, lo, hi = _BALANCE_XP[balance_xp_level]
-    moved, name2path = _moved(src, seed, level, keep_bosses)
+    moved, name2path = _moved(src, seed, level, keep_bosses, chapter1)
     base = _base_mxp(src, name2path)
     ops = []
     for nm, now, came, was_here in moved:
@@ -300,10 +300,10 @@ def _balance_xp_transforms(
     return ops
 
 
-def _arena_transforms(src, seed, level, keep_bosses):
+def _arena_transforms(src, seed, level, keep_bosses, chapter1):
     """Give each moved boss its own health and XP back in the arena, which uses the same
     scripts. Goes before the balancing ops: it records the numbers they change."""
-    moved, name2path = _moved(src, seed, level, keep_bosses)
+    moved, name2path = _moved(src, seed, level, keep_bosses, chapter1)
     arena = set()
     for b in _books(src):
         chunk = T.parse_full("%s/%s" % (src, _resolve(src, "scripts/packs/BossList%d.luc" % b)))
@@ -344,9 +344,9 @@ def _chapter_sounds(src, b):
     return text, out
 
 
-def _sound_transforms(src, seed, level, keep_bosses):
+def _sound_transforms(src, seed, level, keep_bosses, chapter1):
     """Load each moved enemy's own sounds in the chapter it moved to."""
-    moved, name2path = _moved(src, seed, level, keep_bosses)
+    moved, name2path = _moved(src, seed, level, keep_bosses, chapter1)
     lists = {b: _chapter_sounds(src, b) for b in _books(src)}
     ops, added, arena, animated = [], {}, {}, {}
     for nm, now, came, _ in moved:
@@ -481,12 +481,12 @@ def _treasure_plan(src, seed):
     }
 
 
-def _roster_transforms(src, seed, level, keep_bosses):
+def _roster_transforms(src, seed, level, keep_bosses, chapter1):
     """The roster shuffle as composable ops: one repoint_roster per book for books/ (bare
     AddEnemy names) and one for packs/ (full preload paths, same slots). Each repoint
     carries the value it replaces, so a moved pc fails the build instead of editing a
     stranger."""
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses)
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, chapter1)
     ops = []
     for b in per_book:
         packs, books, pproto, bproto, slots, _ = per_book[b]
@@ -512,10 +512,10 @@ def _roster_transforms(src, seed, level, keep_bosses):
     return ops
 
 
-def _mix_transforms(src, seed, level, keep_bosses, treasures):
+def _mix_transforms(src, seed, level, keep_bosses, chapter1, treasures):
     """What the games tie to a chapter's usual boss and not to its last place: the treasure
     and the art of the story cutscenes. (The boss intro and music go by place already.)"""
-    per_book, orig, name2path = _assign(src, seed, level, keep_bosses)
+    per_book, orig, name2path = _assign(src, seed, level, keep_bosses, chapter1)
     tnames = _treasure_names(src)
     plan = _treasure_plan(src, seed) if treasures else {}
     awards, owners = [], []
@@ -552,12 +552,14 @@ def gen_transforms(
     keep_bosses=True,
     mix_bosses=False,
     enemies=True,
+    mods=(),
     **_,
 ):
     """Composable transforms (applied in the build's compose pass, so they stack with other
     mods): roster shuffle + optional treasure shuffle + optional HP/XP balancing, all from one
-    deterministic permutation."""
-    args = (src, seed, int(level), MIX if mix_bosses else bool(keep_bosses))
+    deterministic permutation. `mods`: the ids in this build. BA1's chapter 1 takes part if
+    its lesson is skipped."""
+    args = (src, seed, int(level), MIX if mix_bosses else bool(keep_bosses), "skip_intro_tutorial" in mods)
     ops = []
     if enemies:
         ops += _roster_transforms(*args)

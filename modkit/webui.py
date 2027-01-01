@@ -116,21 +116,20 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return self._html(500, b"<h1>index.html missing</h1>")
         if p == "/api/status":
-            if core.is_configured():
-                st = core.load_state()
-                return self._json(
-                    200,
-                    {
-                        "configured": True,
-                        "modded": st["modded_dir"],
-                        "exe": st.get("exe"),
-                        "template_sha256": st["template_sha256"],
-                        "installed": st["installed"],
-                    },
-                )
-            return self._json(200, {"configured": False})
+            ready = core.installs()
+            games = {
+                g: {
+                    "label": label,
+                    "configured": g in ready,
+                    "choices": core.choices(g),
+                    **{k: ready.get(g, {}).get(k) for k in
+                       ("game_dir", "modded_dir", "template_sha256", "installed")},
+                }
+                for g, label in core.GAMES.items()
+            }  # fmt: skip
+            return self._json(200, {"active": core.current_title(), "games": games})
         if p == "/api/mods":
-            game = core.current_title()  # None until an install is configured
+            game = parse_qs(u.query).get("game", [None])[0] or core.current_title()
             mods = [
                 {
                     "id": m["id"],
@@ -146,14 +145,10 @@ class Handler(BaseHTTPRequestHandler):
                 }
                 for m in core.catalog(game)
             ]
-            label = {
-                "ba1": "Bookworm Adventures Deluxe",
-                "ba2": "Bookworm Adventures Volume 2",
-            }.get(game)
-            return self._json(200, {"mods": mods, "game": game, "game_label": label})
+            return self._json(200, {"mods": mods, "game": game})
         if p == "/api/plan":
             ids = [x for x in parse_qs(u.query).get("ids", [""])[0].split(",") if x]
-            return self._json(200, core.plan(ids))
+            return self._json(200, core.plan(ids, parse_qs(u.query).get("game", [None])[0]))
         if p.startswith("/api/job/"):
             j = JOBS.get(p.rsplit("/", 1)[-1])
             return (
@@ -169,6 +164,13 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
         except ValueError:
             return self._json(400, {"error": "request body is not JSON"})
+        game = body.get("for") or None  # which game the page shows; "game" is init's folder
+        if p == "/api/select":
+            core.select_game(game)
+            return self._json(200, {"active": game})
+        if p == "/api/choices":
+            core.save_choices(game, body.get("selected", []), body.get("overrides", {}))
+            return self._json(200, {"saved": True})
         if p == "/api/init":
             jid = _start_job(
                 lambda log: core.init_install(
@@ -178,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                     bool(body.get("no_rename")),
                     bool(body.get("force")),
                     log=log,
+                    expect=game,
                 )
             )
             return self._json(200, {"job": jid})
@@ -186,16 +189,16 @@ class Handler(BaseHTTPRequestHandler):
             ov = body.get("overrides", {})
             return self._json(
                 200,
-                {"job": _start_job(lambda log: core.build(ids, overrides=ov, log=log))},
+                {"job": _start_job(lambda log: core.build(ids, overrides=ov, log=log, game=game))},
             )
         if p == "/api/launch":
             try:
-                return self._json(200, core.launch())
+                return self._json(200, core.launch(game))
             except Exception as e:
                 return self._json(400, {"error": str(e)})
         if p == "/api/restore":
             try:
-                return self._json(200, core.restore())
+                return self._json(200, core.restore(game))
             except Exception as e:
                 return self._json(400, {"error": str(e)})
         return self._json(404, {"error": "not found"})

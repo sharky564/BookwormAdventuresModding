@@ -16,9 +16,14 @@
        font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
   code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
   .topbar{background:linear-gradient(100deg,#1f2430,#2c3350);color:#fff;padding:18px 22px;
-          display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+          display:flex;align-items:center;gap:14px;flex-wrap:wrap}
   .topbar h1{font-size:18px;margin:0;font-weight:650;letter-spacing:.2px}
-  .topbar .sub{color:#c7cbe0;font-size:13px}
+  .games{display:flex;gap:6px} .games:empty{display:none}
+  .games .btn{padding:5px 13px;font-size:13px;background:transparent;color:#c7cbe0;border-color:#5a6285}
+  .games .btn:hover:not(:disabled){border-color:#fff;color:#fff}
+  .games .btn[aria-pressed=true]{background:#fff;color:var(--ink);border-color:#fff}
+  .games .btn.new{border-style:dashed}
+  .link{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
   .topbar .install{margin-left:auto;font-size:12px;color:#c7cbe0;text-align:right;line-height:1.4}
   .topbar .install b{color:#fff;font-weight:600}
   .wrap{max-width:1440px;margin:22px auto;padding:0 18px;display:grid;
@@ -78,7 +83,8 @@
 </head>
 <body>
   <div class="topbar">
-    <h1>Bookworm Adventures</h1><span class="sub">Mod Builder</span>
+    <h1>Mod Builder</h1>
+    <div class="games" id="games" role="group" aria-label="Game"></div>
     <div class="install" id="install"></div>
   </div>
   <div class="wrap">
@@ -93,11 +99,12 @@ const PREVIEW_MODS = [
   {"id": "enemy_resistance", "name": "Enemy Resistance Scaling", "kind": "code-inject", "apply_order": 30, "requires": [], "conflicts": [], "compat_note": "", "description": "Enemies take less damage as the game goes on. The first full book is unchanged."},
   {"id": "enemy_hp_scaling", "name": "Late-Game Enemy HP Scaling", "kind": "builder", "apply_order": 40, "requires": [], "conflicts": [], "compat_note": "", "description": "Enemies have more HP as the game goes on. The first full book is unchanged.", "param_spec": [{"key": "d", "type": "float", "label": "Strength", "default": 0.6, "help": "Higher is harder. For BA2, try 1.2."}]},
   {"id": "misunderstanding_rack", "name": "Misunderstanding Rack", "kind": "code-inject", "apply_order": 50, "requires": ["skip_intro_tutorial"], "conflicts": [], "compat_note": "", "description": "Every rack spells MISUNDERSTANDING. Needs Skip Intro Tutorial."},
-  {"id": "randomizer", "name": "Randomizer (enemies + treasures)", "kind": "builder", "apply_order": 60, "requires": [], "conflicts": [], "compat_note": "Late-Game Enemy HP Scaling goes by where an enemy normally appears, not where the Randomizer puts it.", "description": "Shuffles the enemies and treasures. The same seed always gives the same game.", "param_spec": [{"key": "seed", "type": "text", "label": "Seed", "default": "1", "help": "Any text or number."}, {"key": "level", "type": "int", "label": "Shuffle amount (0-10)", "default": 3, "help": "1: within a chapter. 2-5: within a book. 6-10: across all books. Higher is more random.", "min": 0, "max": 10}, {"key": "enemies", "type": "bool", "label": "Randomize enemy order", "default": true}, {"key": "treasures", "type": "bool", "label": "Randomize treasure awards", "default": true, "help": "Treasures can turn up in any book, but an upgrade never comes before the one it replaces."}, {"key": "keep_bosses", "type": "bool", "label": "Keep bosses in their slots", "default": false, "help": "Ignored if bosses can be anywhere."}, {"key": "mix_bosses", "type": "bool", "label": "Bosses can be anywhere", "default": true, "help": "Any enemy can end a chapter. Survival battles stay where they are."}, {"key": "balance_hp", "type": "int", "label": "Balance moved-enemy HP (0-3)", "default": 2, "help": "Fits an enemy's HP to where it ends up. 0: off. 3: harshest.", "min": 0, "max": 3}, {"key": "balance_xp", "type": "int", "label": "Balance moved-enemy XP (0-3)", "default": 2, "help": "Fits an enemy's XP to where it ends up. 0: off. 3: strongest.", "min": 0, "max": 3}]},
+  {"id": "randomizer", "name": "Randomizer (enemies + treasures)", "kind": "builder", "apply_order": 60, "requires": [], "conflicts": [], "compat_note": "Late-Game Enemy HP Scaling goes by where an enemy normally appears, not where the Randomizer puts it.", "description": "Shuffles the enemies and treasures. The same seed always gives the same game.", "param_spec": [{"key": "seed", "type": "text", "label": "Seed", "default": "1", "help": "Any text or number."}, {"key": "level", "type": "int", "label": "Shuffle amount (0-10)", "default": 3, "help": "1: within a chapter. 2-5: within a book. 6-10: across all books. Higher is more random.", "min": 0, "max": 10}, {"key": "enemies", "type": "bool", "label": "Randomize enemy order", "default": true, "help": "In BA1, chapter 1 only joins in if Skip Intro Tutorial is ticked too."}, {"key": "treasures", "type": "bool", "label": "Randomize treasure awards", "default": true, "help": "Treasures can turn up in any book, but an upgrade never comes before the one it replaces."}, {"key": "keep_bosses", "type": "bool", "label": "Keep bosses in their slots", "default": false, "help": "Ignored if bosses can be anywhere."}, {"key": "mix_bosses", "type": "bool", "label": "Bosses can be anywhere", "default": true, "help": "Any enemy can end a chapter. Survival battles stay where they are."}, {"key": "balance_hp", "type": "int", "label": "Balance moved-enemy HP (0-3)", "default": 2, "help": "Fits an enemy's HP to where it ends up. 0: off. 3: harshest.", "min": 0, "max": 3}, {"key": "balance_xp", "type": "int", "label": "Balance moved-enemy XP (0-3)", "default": 2, "help": "Fits an enemy's XP to where it ends up. 0: off. 3: strongest.", "min": 0, "max": 3}]},
   {"id": "skip_intro_tutorial", "name": "Skip Intro Tutorial", "kind": "code-inject", "apply_order": 20, "requires": [], "conflicts": [], "compat_note": "", "description": "Skips the first lesson, where you have to spell PLAY."},
 ];
 
 let MODS = [], SELECTED = new Set(), PREVIEW = false, OVERRIDES = {};
+let GAMES = {}, GAME = null;  // what the server knows of each game, and the one shown
 
 async function api(path, method="GET", body){
   const r = await fetch(path, {method, headers:{"Content-Type":"application/json"},
@@ -132,7 +139,7 @@ function localPlan(ids){
 async function refreshPlan(){
   const ids=[...SELECTED];
   let plan;
-  try{ plan = PREVIEW ? localPlan(ids) : await api("/api/plan?ids="+encodeURIComponent(ids.join(","))); }
+  try{ plan = PREVIEW ? localPlan(ids) : await api("/api/plan?game="+GAME+"&ids="+encodeURIComponent(ids.join(","))); }
   catch{ plan = localPlan(ids); }
   const order=document.getElementById("order"), iss=document.getElementById("issues"), notes=document.getElementById("notes");
   order.innerHTML = plan.order.length ? plan.order.map((id,i)=>`<li>${id}</li>`).join("")
@@ -141,7 +148,7 @@ async function refreshPlan(){
                                      : `<li class="empty">none</li>`;
   notes.innerHTML = plan.compat.length ? plan.compat.map(c=>`<li class="compat">• ${c.note}</li>`).join("")
                                        : `<li class="empty">none</li>`;
-  document.getElementById("buildBtn").disabled = (ids.length===0 || plan.issues.length>0);
+  document.getElementById("buildBtn").disabled = (BUSY || ids.length===0 || plan.issues.length>0);
 }
 
 function mainView(status){
@@ -171,12 +178,12 @@ function mainView(status){
         const prow=el("div","prow");
         if(sp.type==="bool"){
           const c=el("input"); c.type="checkbox"; c.checked=!!OVERRIDES[m.id][sp.key];
-          c.onchange=()=>{ OVERRIDES[m.id][sp.key]=c.checked; };
+          c.onchange=()=>{ OVERRIDES[m.id][sp.key]=c.checked; saveChoicesSoon(); };
           prow.append(c, el("span","plabel",sp.label));
         } else {
           prow.append(el("span","plabel",sp.label+":"));
           const t=el("input","ptext"); t.type="text"; t.value=OVERRIDES[m.id][sp.key];
-          t.oninput=()=>{ OVERRIDES[m.id][sp.key]=t.value; };
+          t.oninput=()=>{ OVERRIDES[m.id][sp.key]=t.value; saveChoicesSoon(); };
           prow.append(t);
         }
         panel.append(prow);
@@ -186,7 +193,7 @@ function mainView(status){
       list.append(panel);
     }
     cb.onchange=()=>{ cb.checked?SELECTED.add(m.id):SELECTED.delete(m.id);
-                      if(panel) panel.style.display=cb.checked?"":"none"; refreshPlan(); };
+                      if(panel) panel.style.display=cb.checked?"":"none"; saveChoicesSoon(); refreshPlan(); };
   }
   left.append(list);
 
@@ -214,16 +221,18 @@ function mainView(status){
   refreshPlan();
 }
 
-function setupView(status){
+// `s`: the game being set up; without it (first start) either game will do.
+function setupView(s, change=false){
   const app=document.getElementById("app"); app.innerHTML="";
   const card=el("div","card setup");
-  card.append(el("h2",null,"Set up"));
+  card.append(el("h2",null,change?"Change folder":s?"Set up "+s.label:"Set up"));
   const body=el("div","body");
   body.innerHTML=
-    `<p>Choose your <b>Bookworm Adventures</b> folder (either game). Mods go into a copy of it, so your
+    `<p>Choose your <b>${s?(GAME==="ba2"?"Bookworm Adventures Volume 2":"Bookworm Adventures Deluxe"):"Bookworm Adventures"}</b>
+       folder${s?"":" (either game; you can add the other one later)"}. Mods go into a copy of it, so your
        original game is never changed.</p>
      <label>Game folder</label>
-     <div class="pick"><input type="text" id="game" placeholder="C:\\Program Files (x86)\\…\\Bookworm Adventures Deluxe"><button class="btn browse" data-for="game" hidden>Browse…</button></div>
+     <div class="pick"><input type="text" id="game" placeholder="C:\\Program Files (x86)\\…\\Bookworm Adventures ${GAME==="ba2"?"Volume 2":"Deluxe"}"><button class="btn browse" data-for="game" hidden>Browse…</button></div>
      <div class="hint">The folder that contains <code>main.pak</code> and the game's .exe.</div>
      <details><summary>Advanced</summary>
        <label>Already-extracted originals (optional)</label>
@@ -231,9 +240,13 @@ function setupView(status){
        <div class="hint">If you've already extracted the pak, point here to skip the one-time unpack.</div>
        <div class="row"><input type="checkbox" id="force"><label for="force" style="margin:0;font-weight:500">Overwrite the modded folder if it already exists</label></div>
      </details>
-     <div style="margin-top:18px"><button class="btn build" id="setupBtn">Set up</button></div>`;
+     <div style="margin-top:18px"><button class="btn build" id="setupBtn">Set up</button>${change?` <button class="btn" id="cancelBtn">Cancel</button>`:""}</div>`;
   card.append(body); app.append(card);
   document.getElementById("setupBtn").onclick=doInit;
+  if(change){
+    document.getElementById("game").value=s.game_dir||"";
+    document.getElementById("cancelBtn").onclick=loadStatus;
+  }
   showBrowse();
 }
 
@@ -251,61 +264,123 @@ window.addEventListener("pywebviewready", showBrowse);
 function poll(jid, done){
   let seen=0;
   const t=setInterval(async ()=>{
-    let j; try{ j=await api("/api/job/"+jid); }catch(e){ clearInterval(t); log("error: "+e.message); return; }
+    let j; try{ j=await api("/api/job/"+jid); }catch(e){ clearInterval(t); log("error: "+e.message); setBusy(false); return; }
     (j.log||[]).slice(seen).forEach(log); seen=(j.log||[]).length;
     if(j.state==="done"){ clearInterval(t); done(j.result); }
-    else if(j.state==="error"){ clearInterval(t); log("✗ "+j.error); enableButtons(); }
+    else if(j.state==="error"){ clearInterval(t); log("✗ "+j.error); setBusy(false); }
   },400);
 }
-function enableButtons(){ document.querySelectorAll(".btn").forEach(b=>b.disabled=false); refreshPlan&&refreshPlan(); }
+// One job at a time; switching games waits for it too.
+let BUSY=false;
+function setBusy(on){
+  BUSY=on;
+  document.querySelectorAll(".btn").forEach(b=>b.disabled=on);
+  if(!on && document.getElementById("order")) refreshPlan();
+}
 
 async function doBuild(){
   if(PREVIEW){ alert("Preview mode - run `python -m modkit.webui` to build."); return; }
-  document.querySelectorAll(".btn").forEach(b=>b.disabled=true);
-  try{ const {job}=await api("/api/build","POST",{ids:[...SELECTED], overrides:OVERRIDES});
-       poll(job, async ()=>{ log("✓ build complete"); enableButtons(); await loadStatus(); }); }
-  catch(e){ log("✗ "+e.message); enableButtons(); }
+  setBusy(true);
+  try{ const {job}=await api("/api/build","POST",{for:GAME, ids:[...SELECTED], overrides:OVERRIDES});
+       poll(job, async ()=>{ log("✓ build complete"); setBusy(false); await loadStatus(); }); }
+  catch(e){ log("✗ "+e.message); setBusy(false); }
 }
 async function doLaunch(){
   if(PREVIEW){ alert("Preview mode."); return; }
-  try{ const r=await api("/api/launch","POST",{}); log(r.launched?("launched "+r.path):("run: "+r.path)); }
+  try{ const r=await api("/api/launch","POST",{for:GAME}); log(r.launched?("launched "+r.path):("run: "+r.path)); }
   catch(e){ log("✗ "+e.message); }
 }
 async function doRestore(){
   if(PREVIEW){ alert("Preview mode."); return; }
-  try{ await api("/api/restore","POST",{}); log("✓ restored vanilla main.pak"); await loadStatus(); }
+  try{ await api("/api/restore","POST",{for:GAME}); log("✓ restored vanilla main.pak"); await loadStatus(); }
   catch(e){ log("✗ "+e.message); }
 }
 async function doInit(){
   const game=document.getElementById("game").value.trim();
   if(!game){ alert("Enter the game folder path."); return; }
-  document.getElementById("setupBtn").disabled=true;
+  setBusy(true);
   try{
-    const {job}=await api("/api/init","POST",{game,
+    const {job}=await api("/api/init","POST",{for:GAME, game,
       originals:document.getElementById("originals").value.trim(),
       force:document.getElementById("force").checked});
-    poll(job, ()=>{ log("✓ set up"); loadStatus(); });
-  }catch(e){ log("✗ "+e.message); document.getElementById("setupBtn").disabled=false; }
+    poll(job, r=>{ log("✓ set up"); setBusy(false); GAME=r.title; loadStatus(); });
+  }catch(e){ log("✗ "+e.message); setBusy(false); }
+}
+
+function renderSwitch(){
+  const nav=document.getElementById("games"); nav.innerHTML="";
+  if(PREVIEW) return;
+  for(const [id,g] of Object.entries(GAMES)){
+    const b=el("button","btn",g.label); b.setAttribute("aria-pressed", id===GAME);
+    b.title = g.configured ? "" : "Not set up yet"; if(!g.configured) b.classList.add("new");
+    b.onclick=()=>switchGame(id); nav.append(b);
+  }
 }
 
 function renderInstall(s){
-  const i=document.getElementById("install");
-  if(s && s.configured){
-    i.innerHTML=`modded: <b>${s.modded}</b><br>template ✓ <span class="mono">${(s.template_sha256||"").slice(0,12)}…</span>`
-              + (s.installed&&s.installed.length?`  •  installed: <b>${s.installed.join(", ")}</b>`:"  •  vanilla");
-  } else if(PREVIEW){ i.textContent="preview"; } else { i.textContent=""; }
+  const i=document.getElementById("install"); i.textContent = PREVIEW ? "preview" : "";
+  if(!(s && s.configured)) return;
+  i.innerHTML=`modded: <b>${s.modded_dir}</b><br>`
+            + (s.installed&&s.installed.length?`installed: <b>${s.installed.join(", ")}</b>`:"vanilla") + "  •  ";
+  const a=el("button","link","Change folder"); a.onclick=()=>{ if(!BUSY) setupView(s, true); };
+  i.append(a);
 }
 
+async function switchGame(id){
+  if(BUSY || id===GAME) return;
+  await saveChoices();
+  GAME=id;
+  if(GAMES[id].configured) await api("/api/select","POST",{for:id}).catch(()=>{});
+  await loadStatus();
+}
+
+// Each game's ticks and settings are kept between runs. Only settings that differ from the
+// default are stored, so a default improved in a later version still takes effect.
+function useChoices(c){
+  const by=Object.fromEntries(MODS.map(m=>[m.id,m]));
+  SELECTED=new Set((c.selected||[]).filter(i=>by[i]));
+  OVERRIDES={};
+  for(const m of MODS) for(const sp of m.param_spec||[]){
+    const v=((c.overrides||{})[m.id]||{})[sp.key];
+    (OVERRIDES[m.id]=OVERRIDES[m.id]||{})[sp.key] = v===undefined ? sp.default : v;
+  }
+}
+let saveTimer=null;
+function saveChoicesSoon(){ clearTimeout(saveTimer); saveTimer=setTimeout(saveChoices,200); }
+async function saveChoices(){
+  const due=saveTimer!==null; clearTimeout(saveTimer); saveTimer=null;
+  if(!due || PREVIEW || !GAME) return;
+  const overrides={};
+  for(const m of MODS) for(const sp of m.param_spec||[]){
+    const v=(OVERRIDES[m.id]||{})[sp.key];
+    if(v!==undefined && String(v)!==String(sp.default)) (overrides[m.id]=overrides[m.id]||{})[sp.key]=v;
+  }
+  try{ await api("/api/choices","POST",{for:GAME, selected:[...SELECTED], overrides}); }
+  catch(e){ log("couldn't save your choices: "+e.message); }
+}
+
+let loads=0, SHOWN=null;  // SHOWN: the game whose mods and choices are in memory
 async function loadStatus(){
   // Preview only when the page was opened as a file; a server error is shown, not mistaken
   // for "no server" (which used to leave the page stuck in preview mode).
   PREVIEW = location.protocol === "file:";
+  const mine=++loads;
   let s=null;
   if(PREVIEW){
     MODS=PREVIEW_MODS; if(!SELECTED.size){SELECTED=new Set(["dictionary_swap","enemy_hp_scaling"]);}
   } else {
-    try{ s=await api("/api/status"); if(!MODS.length) MODS=(await api("/api/mods")).mods; }
+    try{
+      const st=await api("/api/status");
+      if(mine!==loads) return;
+      GAMES=st.games; GAME=GAME||st.active; s=GAME&&GAMES[GAME];
+      if(s && s.configured && SHOWN!==GAME){
+        const mods=(await api("/api/mods?game="+GAME)).mods;
+        if(mine!==loads) return;
+        MODS=mods; useChoices(s.choices); SHOWN=GAME;
+      }
+    }
     catch(e){
+      if(mine!==loads) return;
       const app=document.getElementById("app");
       app.innerHTML="";
       const b=el("div","banner warn","<b>The Mod Builder server reported an error.</b> ");
@@ -314,7 +389,7 @@ async function loadStatus(){
       return;
     }
   }
-  renderInstall(s);
+  renderSwitch(); renderInstall(s);
   if(PREVIEW || (s && s.configured)) mainView(s); else setupView(s);
 }
 loadStatus();

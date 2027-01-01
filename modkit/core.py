@@ -16,6 +16,8 @@ import importlib
 import subprocess
 import tempfile
 import hashlib
+import threading
+import time
 
 from . import build as MB
 from . import debuglog
@@ -86,7 +88,7 @@ def catalog(game=None):
     return sorted(out, key=lambda m: m["name"].lower())
 
 
-def plan(ids):
+def plan(ids, game=None):
     """Preview a selection without building: resolved apply order, hard issues
     (requires/conflicts), and semantic compat notes. The authoritative file-level
     conflict check happens in build()."""
@@ -107,19 +109,19 @@ def plan(ids):
     compat = [
         {"id": m["id"], "note": m["compat_note"]} for m in sel if m.get("compat_note")
     ]
-    issues += _file_issues(sel)
+    issues += _file_issues(sel, game)
     return {"order": order, "issues": issues, "compat": compat}
 
 
 _FILES = {}  # originals dir -> MB.GameFiles, built once per process
 
 
-def _file_issues(mods):
+def _file_issues(mods, game=None):
     """What build() would reject among the mods' declared transforms: a target that isn't
     in the game files, or a replaced file anything else touches. (Builder ops depend on
     their options, so build() checks those.)"""
     try:
-        st = load_state()
+        st = load_state(game)
     except Exception:  # noqa: BLE001 - not set up yet: nothing to check against
         return []
     if st["originals"] not in _FILES:
@@ -143,40 +145,149 @@ def _file_issues(mods):
     return issues
 
 
-def is_configured():
-    if not os.path.exists(USER_CFG):
-        return False
+GAMES = {"ba1": "Bookworm Adventures", "ba2": "Volume 2"}
+_CFG_LOCK = threading.RLock()
+
+
+def _read_state(modded):
+    """The install's saved state, or None if `modded` isn't (or is no longer) a modded copy."""
     try:
-        with open(USER_CFG, encoding="utf-8") as f:
-            modded = json.load(f)["modded_dir"]
-        return os.path.exists(os.path.join(modded, BWAMOD, "state.json"))
-    except Exception:
-        return False
+        with open(os.path.join(modded, BWAMOD, "state.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None
 
 
-def load_state():
-    if not is_configured():
-        raise RuntimeError("No install configured. Run init / set up first.")
-    with open(USER_CFG, encoding="utf-8") as f:
-        modded = json.load(f)["modded_dir"]
-    with open(os.path.join(modded, BWAMOD, "state.json"), encoding="utf-8") as f:
-        return json.load(f)
+def _load_cfg():
+    """{"modded_dir": the game used last, "games": {id: modded dir}, "choices": {id: ...}}.
+    Before the app remembered both games, the file held only modded_dir."""
+    try:
+        with _CFG_LOCK, open(USER_CFG, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    for key in ("games", "choices"):
+        if not isinstance(cfg.get(key), dict):
+            cfg[key] = {}
+    last = cfg.get("modded_dir")
+    st = _read_state(last) if last else None
+    if st:
+        cfg["games"].setdefault(st.get("title", "ba1"), last)
+    return cfg
+
+
+def _save_cfg(cfg):
+    with _CFG_LOCK:
+        with open(USER_CFG + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+        for left in range(20, -1, -1):
+            try:
+                return os.replace(USER_CFG + ".tmp", USER_CFG)
+            except PermissionError:  # Windows: another program has it open for a moment
+                if not left:
+                    raise
+                time.sleep(0.05)
+
+
+def installs():
+    """{game id: state} for each game that is set up."""
+    found = {g: _read_state(d) for g, d in _load_cfg()["games"].items() if g in GAMES}
+    return {g: st for g, st in found.items() if st}
 
 
 def current_title():
-    """The detected game id ('ba1'/'ba2') of the active install, or None if not configured."""
-    try:
-        return load_state().get("title", "ba1")
-    except Exception:
-        return None
+    """The game ('ba1'/'ba2') used last, or another that is set up, or None."""
+    cfg, ready = _load_cfg(), installs()
+    last = [g for g in ready if cfg["games"][g] == cfg.get("modded_dir")]
+    return (last or sorted(ready) or [None])[0]
+
+
+def is_configured(game=None):
+    return (game or current_title()) in installs()
+
+
+def load_state(game=None):
+    """The state of `game`'s install; without a game, of the one used last."""
+    st = installs().get(game or current_title())
+    if st is None:
+        raise RuntimeError(
+            "%s isn't set up yet." % GAMES.get(game, game) if game
+            else "No install configured. Run init / set up first."
+        )  # fmt: skip
+    return st
+
+
+def select_game(game):
+    """Make `game` the one that is used when none is named, and that the app opens on."""
+    with _CFG_LOCK:
+        load_state(game)
+        cfg = _load_cfg()
+        cfg["modded_dir"] = cfg["games"][game]
+        _save_cfg(cfg)
 
 
 def save_state(st):
     path = os.path.join(st["modded_dir"], BWAMOD, "state.json")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(st, indent=2))
-    with open(USER_CFG, "w", encoding="utf-8") as f:
-        json.dump({"modded_dir": st["modded_dir"]}, f)
+    with _CFG_LOCK:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(st, indent=2))
+        cfg = _load_cfg()
+        cfg["games"][st.get("title", "ba1")] = st["modded_dir"]
+        cfg["modded_dir"] = st["modded_dir"]
+        _save_cfg(cfg)
+
+
+def choices(game):
+    """{"selected": [mod ids], "overrides": {id: {param: value}}} as last left on the page;
+    at first, what the modded copy was built with."""
+    got = _load_cfg()["choices"].get(game)
+    if not isinstance(got, dict):
+        st = installs().get(game, {})
+        got = {"selected": st.get("installed", []), "overrides": st.get("installed_params", {})}
+    return got
+
+
+def save_choices(game, selected, overrides):
+    if game not in GAMES:
+        raise RuntimeError("Unknown game: %s" % game)
+    with _CFG_LOCK:
+        cfg = _load_cfg()
+        cfg["choices"][game] = {"selected": list(selected), "overrides": dict(overrides)}
+        _save_cfg(cfg)
+
+
+def _pak_game(pak):
+    """Which game a main.pak belongs to, or None if it's neither's."""
+    from bwakit import popcap_pak as P
+
+    try:
+        names = {e["name"].lower().replace("\\", "/") for e in P.parse(pak)[1]}
+    except Exception:  # noqa: BLE001 - not a pak; unpacking it reports that
+        return None
+    for game, book in (("ba1", "book1"), ("ba2", "book0")):
+        if "scripts/books/%s.luc" % book in names:
+            return game
+    return None
+
+
+def _earlier_setup(game_dir, modded):
+    """The state of a modded copy already made from this same game, updated if its folder
+    has moved since; None if `modded` is anything else."""
+    st = _read_state(modded)
+    data = os.path.join(modded, BWAMOD)
+    template, originals = os.path.join(data, "template.pak"), os.path.join(data, "originals")
+    if not (st and st.get("exe") and os.path.exists(os.path.join(modded, st["exe"]))):
+        return None
+    if not os.path.exists(os.path.join(originals, "data", "compressed.txt")):
+        originals = st.get("originals") or ""
+    if not (os.path.exists(template) and os.path.exists(os.path.join(originals, "data", "compressed.txt"))):
+        return None
+    digest = MB.sha256(template)
+    if digest != st.get("template_sha256") or digest != MB.sha256(os.path.join(game_dir, "main.pak")):
+        return None
+    return dict(st, game_dir=game_dir, modded_dir=modded, template=template, originals=originals)
 
 
 @contextlib.contextmanager
@@ -290,6 +401,7 @@ def init_install(
     exe=None,
     keep_extra_exes=False,
     log=None,
+    expect=None,
 ):
     """Duplicate the install, back up + hash the template, cache unpacked originals,
     settle on a single game executable, and persist state. Returns the state dict.
@@ -298,11 +410,19 @@ def init_install(
     DRM-carved trial alongside the retail exe) is copied too. We rename the game exe to
     "<name> Modded.exe" and, when it's unambiguous which exe is the game, drop the other
     .exe copies from the (disposable) duplicate so the folder has exactly one. Pass `exe`
-    to pin a specific one, or keep_extra_exes=True to leave them all."""
+    to pin a specific one, or keep_extra_exes=True to leave them all.
+
+    A modded copy made from the same game earlier is taken up again, not refused, unless
+    `force` is given. `expect` ('ba1'/'ba2') refuses a folder that holds the other game."""
     log = log or (lambda m: None)
     game = os.path.abspath(_clean_path(game))
     if not os.path.exists(os.path.join(game, "main.pak")):
         raise RuntimeError("No main.pak in %s -- point at the game folder." % game)
+    if os.path.isdir(os.path.join(game, BWAMOD)):
+        raise RuntimeError("%s is a modded copy. Choose the original game's folder." % game)
+    holds = _pak_game(os.path.join(game, "main.pak")) if expect else None
+    if holds and holds != expect:
+        raise RuntimeError("That folder holds %s, not %s." % (GAMES[holds], GAMES[expect]))
     base = os.path.basename(game.rstrip("/\\"))
     if modded:
         modded = os.path.abspath(_clean_path(modded))
@@ -333,6 +453,11 @@ def init_install(
 
     with _install_lock(modded, "setup"):
         if os.path.exists(modded):
+            st = None if force or originals else _earlier_setup(game, modded)
+            if st:
+                save_state(st)
+                log("Using the modded copy you already have: %s" % modded)
+                return st
             if not force:
                 raise RuntimeError(
                     "%s already exists (enable overwrite to recreate)." % modded
@@ -417,12 +542,12 @@ def _params(ids, overrides):
     }
 
 
-def build(ids, overrides=None, log=None):
+def build(ids, overrides=None, log=None, game=None):
     """Compose the selected mods into the modded main.pak. `overrides` maps mod id ->
     {param: value} (validated against each mod's param_spec). Returns {out, order,
     files}. Raises RuntimeError on unknown mods / conflicts."""
     log = log or (lambda m: None)
-    st = load_state()
+    st = load_state(game)
     game = st.get("title", "ba1")
     known = {m["id"] for m in catalog(game)}
     bad = [i for i in ids if i not in known]
@@ -487,8 +612,8 @@ def _default_dll_search():
         set_dir(ctypes.c_wchar_p(bundle))
 
 
-def launch():
-    st = load_state()
+def launch(game=None):
+    st = load_state(game)
     exe = st.get("exe")
     if not exe:
         raise RuntimeError("No executable recorded for this install.")
@@ -511,8 +636,8 @@ def launch():
     return {"path": path, "launched": False}
 
 
-def restore():
-    st = load_state()
+def restore(game=None):
+    st = load_state(game)
     out = os.path.join(st["modded_dir"], "main.pak")
     with _install_lock(st["modded_dir"], "restore"):
         try:

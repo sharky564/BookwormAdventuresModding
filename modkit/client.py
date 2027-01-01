@@ -4,6 +4,7 @@ Thin presentation over modkit.core (shared with the web UI, so a CLI-built insta
 opens in the GUI and vice versa).
 
   bwa-mod init  --game <dir> [--modded <dir>] [--originals <dir>] [--no-rename] [--force]
+  bwa-mod use ba1|ba2        (switch to the other game once both are set up)
   bwa-mod mods
   bwa-mod build <id> [<id> ...]
   bwa-mod status
@@ -38,7 +39,7 @@ def cmd_init(a):
 
 
 def cmd_mods(a):
-    for m in core.catalog():
+    for m in core.catalog(core.current_title()):
         print("%-22s  %s" % (m["id"], m["name"]))
         print("    %s" % m.get("description", "").strip())
         meta = ["kind=%s" % m["_kind"], "order=%s" % m.get("apply_order", 100)]
@@ -103,6 +104,14 @@ def cmd_status(a):
     print("installed: %s" % (", ".join(st["installed"]) or "(vanilla -- run build)"))
 
 
+def cmd_use(a):
+    try:
+        core.select_game(a.game)
+    except Exception as e:
+        sys.exit(str(e))
+    print("Now using %s." % core.GAMES[a.game])
+
+
 def cmd_launch(a):
     try:
         r = core.launch()
@@ -133,6 +142,9 @@ def main(argv=None):
     ip.add_argument("--no-rename", action="store_true")
     ip.add_argument("--force", action="store_true")
     ip.set_defaults(fn=cmd_init)
+    up = sub.add_parser("use", help="switch to the other game")
+    up.add_argument("game", choices=sorted(core.GAMES))
+    up.set_defaults(fn=cmd_use)
     sub.add_parser("mods").set_defaults(fn=cmd_mods)
     bp = sub.add_parser("build")
     bp.add_argument("mods", nargs="+")

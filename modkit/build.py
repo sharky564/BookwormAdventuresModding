@@ -176,7 +176,7 @@ def collect_ops(mods, originals_dir, game, overrides=None, files=None):
             if gen is None:
                 raise ValueError("%s's builder %s has no gen_transforms" % (m["id"], m["builder"]))
             params = mod_params(m, (overrides or {}).get(m["id"]))
-            ops += gen(originals_dir, game=game, **params)
+            ops += gen(originals_dir, game=game, mods=[x["id"] for x in mods], **params)
         for op in ops:
             real = files.real(op["file"])
             if real is None:
